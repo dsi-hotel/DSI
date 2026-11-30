@@ -1103,7 +1103,11 @@ async function analyser(env, dossier, options) {
   if (!propre.compte_ad && propre.scripts_demandes.some(k => { const s = scripts.find(x => x.cle === k); return s && s.parametre_compte; })) {
     const raison = String((ninja.identification && ninja.identification.raison) || "");
     const util = String((ninja.diagnostic && ninja.diagnostic.utilisateur) || "").replace(/^.*\\/, "").replace(/@.*$/, "").trim();
-    if (/demandeur|choisi par le technicien/i.test(raison) && RE_COMPTE_AD.test(util) && !RE_COMPTE_SENSIBLE.test(util)) {
+    // ou si le compte de session correspond au nom du demandeur (ex. « Selya ZENADJI » -> selya.zenadji)
+    const motsNom = normNom(String(t.contact_name || "")).split(" ").filter(m => m.length >= 3);
+    const utilNorm = normNom(util.replace(/[._-]/g, " "));
+    const nomCorrespond = motsNom.length >= 2 && motsNom.every(m => utilNorm.includes(m));
+    if ((/demandeur|choisi par le technicien/i.test(raison) || nomCorrespond) && RE_COMPTE_AD.test(util) && !RE_COMPTE_SENSIBLE.test(util)) {
       propre.compte_ad = util;
       propre.analyse_interne = (propre.analyse_interne + "\n[Compte AD repris du dernier utilisateur du PC : " + util + "]").slice(0, 4000);
     }
@@ -1569,9 +1573,8 @@ async function choisirTicket(env) {
 }
 
 function reponseDeRepli(propre, technicien) {
-  // Seulement les constats (pas les contrôles « en cours » ni les noms de scripts)
-  const lignes = propre.verifications.filter(v => v.point && v.statut !== "inconnu" && !/ad_|script|ninja/i.test(v.point + " " + v.resultat)).map(v => "- " + v.point + " : " + v.resultat);
-  return (lignes.length ? "Nous avons effectué les contrôles suivants sur votre poste :\n" + lignes.join("\n") + "\n\n" : "Nous avons bien pris en compte votre demande.\n\n") +
+  // Aucun détail des contrôles internes (scripts, comptes lus, journaux) dans la réponse de secours.
+  return "Nous avons bien pris en compte votre demande.\n\n" +
     (technicien ? "Un technicien DSI Hotel reprend votre demande et revient vers vous rapidement." : "Merci de nous indiquer si le problème persiste.");
 }
 

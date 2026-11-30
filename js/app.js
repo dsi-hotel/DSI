@@ -3470,7 +3470,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   };
 
   const lireCompteM365 = async () => {
-    const t = agTicket, adr = agM365Adr.trim().toLowerCase();
+    const t = agTicket, adr = agM365Adr.trim().toLowerCase().replace(/^mailto:/, "").replace(/[<>\s]/g, "");
     if (!t || !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(adr)) return;
     setAgM365Busy(true);
     try {

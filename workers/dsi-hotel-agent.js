@@ -957,7 +957,7 @@ function microsoft365Public(m) {
   return o;
 }
 async function routeM365Diagnostic(env, body) {
-  const upn = String(body.upn || "").trim().toLowerCase();
+  const upn = String(body.upn || "").trim().toLowerCase().replace(/^mailto:/, "").replace(/[<>\s]/g, "");
   if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(upn)) return { status: 400, body: { error: "adresse (upn) invalide" } };
   if (!env.M365_LECTURE_CLIENT_ID || !env.M365_LECTURE_SECRET) return { status: 500, body: { error: "M365_LECTURE_CLIENT_ID / M365_LECTURE_SECRET non configurés sur le Worker." } };
   let hotelId = body.hotelId;

@@ -844,8 +844,8 @@ async function diagnosticCompteM365(env, tenantId, upn, domaines, entraP1) {
   const adr = String(upn || "").trim().toLowerCase();
   const out = { compte: adr };
   const sel = "id,displayName,userPrincipalName,mail,accountEnabled,lastPasswordChangeDateTime,passwordPolicies,onPremisesSyncEnabled,createdDateTime";
-  let u = await graphLecture(env, tenantId, `/users/${encodeURIComponent(adr)}?$select=${sel},signInActivity`);
-  if (!u.ok && u.status === 403) u = await graphLecture(env, tenantId, `/users/${encodeURIComponent(adr)}?$select=${sel}`);
+  // signInActivity ne se lit que par l'id (GUID), pas par l'adresse : lecture en deux temps
+  let u = await graphLecture(env, tenantId, `/users/${encodeURIComponent(adr)}?$select=${sel}`);
   if (!u.ok && u.status === 404) {
     // Adresse secondaire (alias) : recherche par proxyAddresses
     const f = await graphLecture(env, tenantId, `/users?$count=true&$filter=${encodeURIComponent("proxyAddresses/any(x:x eq 'smtp:" + adr.replace(/'/g, "''") + "')")}&$select=${sel}`);
@@ -866,7 +866,8 @@ async function diagnosticCompteM365(env, tenantId, upn, domaines, entraP1) {
     out.expiration_mot_de_passe = (fin < new Date() ? "EXPIRÉ depuis le " : "expire le ") + dateFr(fin) + " (stratégie du domaine : " + dom.validite + " jours)";
   } else out.expiration_mot_de_passe = "n'expire pas (stratégie du domaine)";
   if (out.synchronise_depuis_ad) out.note = "compte synchronisé depuis l'Active Directory de l'hôtel : le mot de passe se gère dans l'AD";
-  if (x.signInActivity) out.derniere_connexion_reussie = dateFr(x.signInActivity.lastSuccessfulSignInDateTime);
+  const act = await graphLecture(env, tenantId, `/users/${x.id}?$select=id,signInActivity`).catch(() => null);
+  if (act && act.ok && act.data && act.data.signInActivity) out.derniere_connexion_reussie = dateFr(act.data.signInActivity.lastSuccessfulSignInDateTime);
 
   const depuis7 = new Date(Date.now() - 7 * 86400000).toISOString().replace(/\.\d+Z$/, "Z");
   const depuis30 = new Date(Date.now() - 30 * 86400000).toISOString().replace(/\.\d+Z$/, "Z");
@@ -921,8 +922,23 @@ async function contexteM365(env, hotel, t, msgs) {
   try {
     const domaines = await domainesTenant(env, tenant.tenant_id);
     const ids = new Set(domaines.map(d => d.id));
-    const adresses = [...new Set((textes.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || []).concat([t.contact_email || ""]).map(a => a.toLowerCase()))]
-      .filter(a => ids.has(a.split("@")[1]) && !/^(admin|administrat|dsi|it\d*|info\.dsi|dsisupport)/i.test(a))
+    // Adresses citées dans le texte, la plus citée d'abord (ex. la boîte « frontdesk@ » dont parle le ticket) ;
+    // l'adresse du demandeur ne compte qu'une fois de plus (elle est aussi dans sa signature).
+    const freq = new Map();
+    // +1 par citation, +3 si l'adresse est citée près d'un mot-clé (mot de passe, connexion, Outlook…)
+    const reAdr = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+    let m;
+    while ((m = reAdr.exec(textes))) {
+      const a = m[0].toLowerCase();
+      const autour = textes.slice(Math.max(0, m.index - 150), m.index + m[0].length + 150);
+      freq.set(a, (freq.get(a) || 0) + 1 + (RE_SUJET_M365.test(autour.replace(m[0], "")) ? 3 : 0));
+    }
+    const contact = String(t.contact_email || "").toLowerCase();
+    if (contact) freq.set(contact, (freq.get(contact) || 0) + 0.5);
+    const adresses = [...freq.entries()]
+      .filter(([a]) => ids.has(a.split("@")[1]) && !/^(admin|administrat|dsi|it\d*|info\.dsi|dsisupport|no-?reply)/i.test(a))
+      .sort((x, y) => (y[1] - x[1]) || ((x[0] === contact) - (y[0] === contact)))
+      .map(([a]) => a)
       .slice(0, 2);
     if (!adresses.length) return { tenant: tenant.nom, info: "aucune adresse des domaines Microsoft 365 de l'hôtel (" + [...ids].slice(0, 5).join(", ") + ") n'est citée dans le ticket" };
     const comptes = [];

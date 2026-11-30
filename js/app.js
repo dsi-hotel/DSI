@@ -3453,6 +3453,8 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   const [agDevice, setAgDevice] = useState("");       // PC choisi à la main (id NinjaOne)
   const [agScripts, setAgScripts] = useState([]);     // résultats de scripts de vérification [{ cle, deviceId, resultat }]
   const agRef = useRef(0);
+  const [agM365Adr, setAgM365Adr] = useState("");    // autre compte Microsoft 365 à lire (lecture seule)
+  const [agM365Busy, setAgM365Busy] = useState(false);
 
   const callAgentApi = async (path, payload) => {
     const { data: sessionData } = await sb.auth.getSession();
@@ -3465,6 +3467,24 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || ("Erreur " + res.status + " (le Worker dsi-hotel-agent est-il déployé ?)"));
     return data;
+  };
+
+  const lireCompteM365 = async () => {
+    const t = agTicket, adr = agM365Adr.trim().toLowerCase();
+    if (!t || !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(adr)) return;
+    setAgM365Busy(true);
+    try {
+      const r = await callAgentApi("/m365/diagnostic", { ticketId: t.id, upn: adr });
+      setAgEtat(prev => {
+        if (!prev || !prev.data) return prev;
+        const m = prev.data.microsoft365 || { tenant: r.tenant, comptes: [] };
+        const comptes = (m.comptes || []).filter(c => c.compte !== adr).concat([r]);
+        return { ...prev, data: { ...prev.data, microsoft365: { ...m, tenant: m.tenant || r.tenant, info: null, comptes } } };
+      });
+      setAgM365Adr("");
+    } catch (e) {
+      setAgEtat(prev => prev && prev.data ? { ...prev, data: { ...prev.data, microsoft365: { ...(prev.data.microsoft365 || {}), comptes: ((prev.data.microsoft365 || {}).comptes || []).concat([{ compte: adr, erreur: (e && e.message) || String(e) }]) } } } : prev);
+    } finally { setAgM365Busy(false); }
   };
 
   const lancerAgent = async (t, deviceId, resultatsScripts) => {
@@ -9162,6 +9182,9 @@ const nav = isAdmin
               typeof c.connexions_7_jours === "string" && React.createElement('div', { style: { color: "#7a5600" } }, "Connexions : " + c.connexions_7_jours),
               Array.isArray(c.journal_audit_30_jours) && c.journal_audit_30_jours.length > 0 && React.createElement('div', null, "Audit (30 j) : " + c.journal_audit_30_jours.slice(0, 6).map(a => a.le + " " + a.action + (a.par ? " (" + a.par + ")" : "")).join(" · ")),
               (c.synthese || []).length > 0 && React.createElement('div', { style: { marginTop: 4, color: "#44337A", fontWeight: 600 } }, "→ " + c.synthese.join(" ")))),
+            h && React.createElement('div', { style: { display: "flex", gap: 6, alignItems: "center", marginBottom: 6 } },
+              React.createElement('input', { value: agM365Adr, onChange: e => setAgM365Adr(e.target.value), onKeyDown: e => { if (e.key === "Enter") lireCompteM365(); }, disabled: agM365Busy, placeholder: "Lire un autre compte Microsoft 365 (ex. frontdesk@…)", style: { flex: 1, padding: "7px 9px", border: "1px solid #DDD", borderRadius: 7, fontSize: 12 } }),
+              React.createElement('button', { onClick: lireCompteM365, disabled: agM365Busy || !agM365Adr.trim(), style: { padding: "7px 12px", background: "white", border: "1px solid #6B46C1", color: "#6B46C1", borderRadius: 7, fontSize: 12, fontWeight: 600, cursor: "pointer", opacity: (agM365Busy || !agM365Adr.trim()) ? 0.5 : 1 } }, agM365Busy ? "Lecture…" : "🔎 Lire")),
 
             (p.verifications || []).length > 0 && titreBloc("Vérifications"),
             (p.verifications || []).map((v, i) => React.createElement('div', { key: i, style: { display: "flex", gap: 8, fontSize: 12.5, padding: "3px 0", lineHeight: 1.45 } },

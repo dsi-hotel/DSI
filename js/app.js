@@ -9150,6 +9150,19 @@ const nav = isAdmin
               (diag.utilisateur ? " · utilisateur " + diag.utilisateur : "") +
               ((diag.disques || []).length ? " · " + diag.disques.map(x => x.lecteur + " " + (x.libre_go == null ? "?" : x.libre_go) + " Go libres").join(", ") : "")),
 
+            d.microsoft365 && titreBloc("Microsoft 365 (lecture seule)" + (d.microsoft365.tenant ? " — " + d.microsoft365.tenant : "")),
+            d.microsoft365 && (d.microsoft365.erreur || d.microsoft365.info) && React.createElement('div', { style: { fontSize: 12, color: "#7a5600", background: "#FEF4DC", borderRadius: 7, padding: "7px 10px", marginBottom: 6 } }, d.microsoft365.erreur || d.microsoft365.info),
+            d.microsoft365 && (d.microsoft365.comptes || []).map((c, i) => React.createElement('div', { key: "m365" + i, style: { fontSize: 12, color: "#333", background: "#F8F8FB", borderRadius: 7, padding: "8px 10px", marginBottom: 6, lineHeight: 1.6 } },
+              React.createElement('div', null, React.createElement('b', null, c.compte), c.nom ? " — " + c.nom : ""),
+              c.erreur ? React.createElement('div', { style: { color: "#C53030" } }, c.erreur) : React.createElement('div', null,
+                (c.actif === false ? "🔴 Compte désactivé" : "🟢 Compte actif") + (c.synchronise_depuis_ad ? " · synchronisé depuis l'AD" : " · compte cloud") +
+                " · mot de passe changé le " + (c.dernier_changement_mot_de_passe || "—") + " · expiration : " + (c.expiration_mot_de_passe || "—") +
+                (c.derniere_connexion_reussie ? " · dernière connexion réussie " + c.derniere_connexion_reussie : "")),
+              (c.resume_echecs || []).length > 0 && React.createElement('div', null, "Échecs (7 j) : " + c.resume_echecs.join(" · ")),
+              typeof c.connexions_7_jours === "string" && React.createElement('div', { style: { color: "#7a5600" } }, "Connexions : " + c.connexions_7_jours),
+              Array.isArray(c.journal_audit_30_jours) && c.journal_audit_30_jours.length > 0 && React.createElement('div', null, "Audit (30 j) : " + c.journal_audit_30_jours.slice(0, 6).map(a => a.le + " " + a.action + (a.par ? " (" + a.par + ")" : "")).join(" · ")),
+              (c.synthese || []).length > 0 && React.createElement('div', { style: { marginTop: 4, color: "#44337A", fontWeight: 600 } }, "→ " + c.synthese.join(" ")))),
+
             (p.verifications || []).length > 0 && titreBloc("Vérifications"),
             (p.verifications || []).map((v, i) => React.createElement('div', { key: i, style: { display: "flex", gap: 8, fontSize: 12.5, padding: "3px 0", lineHeight: 1.45 } },
               React.createElement('span', null, icone[v.statut] || "❔"),

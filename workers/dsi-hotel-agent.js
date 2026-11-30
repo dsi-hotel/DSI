@@ -679,6 +679,7 @@ const OUTIL_PROPOSITION = {
       raison_technicien: { type: ["string", "null"], description: "Si statut = technicien : pourquoi" },
       confiance: { type: "string", enum: ["haute", "moyenne", "basse"] },
       postes_cibles: { type: "array", items: { type: "string" }, description: "Uniquement si le client a donné EXPLICITEMENT plusieurs noms de PC pour la même action (ex. « réinstaller Adobe sur MARRIOTT24, FRONT3… ») et que la procédure suivie l'autorise : les hostnames, pris dans pcs_cites_dans_le_ticket, sur lesquels lancer les scripts qui s'exécutent sur « le PC du client » (5 au plus). Sinon liste vide." },
+      comptes_m365_a_lire: { type: "array", items: { type: "string" }, description: "Adresses mail Microsoft 365 de l'hôtel concernées par le problème (lues dans le texte OU dans les captures d'écran) dont l'état n'est PAS encore dans microsoft365.comptes. Elles seront lues (lecture seule) et tu seras rappelé avec leur état. 2 au plus. Vide si tout est déjà lu." },
       compte_ad: { type: ["string", "null"], description: "Uniquement si tu demandes un script dont demande_un_compte_ad = true : l'identifiant Windows du compte concerné (ex. prenom.nom, guestrelation), tel que donné dans le ticket. Jamais un compte administrateur. null si l'identifiant n'est pas clairement indiqué." },
       message_ecran: { type: ["string", "null"], description: "Uniquement si tu demandes un script dont affiche_un_message = true : le message (500 caractères max) à afficher sur l'écran de l'utilisateur. Texte entre **double astérisques** = gras." },
       assistant_ecran: {
@@ -716,7 +717,7 @@ Règles impératives :
 13. Compte Windows / session verrouillé(e) (Active Directory) : si la procédure le prévoit et qu'un script demandant un compte AD est disponible, renseigne compte_ad avec l'identifiant exact donné dans le ticket. S'il n'est pas clairement indiqué, ne devine pas : statut attente_client et demande-le au client. Jamais de compte administrateur ou de service.
 14. Demande en plusieurs parties : fais d'abord TOUT ce qui est couvert par une procédure et des scripts disponibles (statut en_cours, plusieurs scripts dans le même passage si besoin), puis, au passage suivant, statut technicien pour le reste. La réponse au client dit clairement ce qui a été fait et ce qu'un technicien va terminer. Ne renonce pas à tout parce qu'une partie n'est pas couverte.
 15. Plusieurs PC : si le client donne EXPLICITEMENT la liste des PC à traiter (ex. réinstaller Adobe sur 4 PC nommés) et que la procédure suivie l'autorise, renseigne postes_cibles avec ces hostnames (pris dans pcs_cites_dans_le_ticket, 5 au plus) ET mets la clé du script dans scripts_demandes (statut en_cours) : le script « PC du client » est alors lancé sur chacun de ces PC, même si identification_du_pc est vide. postes_cibles sans scripts_demandes ne lance rien. Les résultats indiquent le PC (champ pc). Si un PC est hors ligne, dis-le dans la réponse. Ne devine jamais un PC qui n'est pas cité.
-16. Microsoft 365 (section microsoft365, LECTURE SEULE) : quand elle est fournie, c'est l'état réel du compte Microsoft 365 cité (compte actif, dernier changement de mot de passe, expiration, dernières connexions et leurs erreurs, journal d'audit). Appuie ton diagnostic dessus et recopie l'essentiel dans analyse_interne (dates, codes d'erreur, qui a changé le mot de passe). Tu ne peux RIEN modifier dans Microsoft 365 : ne promets jamais une réinitialisation, un déblocage ou un changement. Une réinitialisation de mot de passe exige la validation du RH / de la direction de l'hôtel et est faite par un technicien. Jamais d'adresse IP, de pays de connexion ni de détail du journal dans la réponse au client. Si des connexions réussies ou en échec viennent d'un pays inhabituel, ou si un changement de mot de passe n'est expliqué par personne : statut technicien et signale un possible compte compromis dans analyse_interne.`;
+16. Microsoft 365 (section microsoft365, LECTURE SEULE) : quand elle est fournie, c'est l'état réel du compte Microsoft 365 cité (compte actif, dernier changement de mot de passe, expiration, dernières connexions et leurs erreurs, journal d'audit). Si le compte réellement concerné (par exemple une boîte partagée visible seulement sur une capture) n'est pas dans microsoft365.comptes alors que son domaine est dans microsoft365.domaines, mets son adresse dans comptes_m365_a_lire : il sera lu et tu seras rappelé. Ne conclus jamais sur un compte à partir de l'état d'un AUTRE compte (ex. le demandeur). Appuie ton diagnostic dessus et recopie l'essentiel dans analyse_interne (dates, codes d'erreur, qui a changé le mot de passe). Tu ne peux RIEN modifier dans Microsoft 365 : ne promets jamais une réinitialisation, un déblocage ou un changement. Une réinitialisation de mot de passe exige la validation du RH / de la direction de l'hôtel et est faite par un technicien. Jamais d'adresse IP, de pays de connexion ni de détail du journal dans la réponse au client. Si des connexions réussies ou en échec viennent d'un pays inhabituel, ou si un changement de mot de passe n'est expliqué par personne : statut technicien et signale un possible compte compromis dans analyse_interne.`;
 
 async function appelerClaude(env, contexte, images) {
   if (!env.ANTHROPIC_API_KEY) throw new Error("ANTHROPIC_API_KEY non configurée sur le Worker dsi-hotel-agent.");
@@ -940,13 +941,20 @@ async function contexteM365(env, hotel, t, msgs) {
       .sort((x, y) => (y[1] - x[1]) || ((x[0] === contact) - (y[0] === contact)))
       .map(([a]) => a)
       .slice(0, 2);
-    if (!adresses.length) return { tenant: tenant.nom, info: "aucune adresse des domaines Microsoft 365 de l'hôtel (" + [...ids].slice(0, 5).join(", ") + ") n'est citée dans le ticket" };
+    const base = { tenant: tenant.nom, lecture_seule: true, domaines: [...ids], _tenantId: tenant.tenant_id, _domaines: domaines, _p1: tenant.entra_p1 };
+    if (!adresses.length) return { ...base, comptes: [], info: "aucune adresse des domaines Microsoft 365 de l'hôtel n'est citée dans le texte du ticket (regarde les captures : si une adresse de ces domaines y figure, mets-la dans comptes_m365_a_lire)" };
     const comptes = [];
     for (const a of adresses) comptes.push(await diagnosticCompteM365(env, tenant.tenant_id, a, domaines, tenant.entra_p1).catch(e => ({ compte: a, erreur: String((e && e.message) || e) })));
-    return { tenant: tenant.nom, lecture_seule: true, comptes };
+    return { ...base, comptes };
   } catch (e) {
     return { tenant: tenant.nom, erreur: String((e && e.message) || e) };
   }
+}
+function microsoft365Public(m) {
+  if (!m || typeof m !== "object") return m;
+  const o = {};
+  for (const k of Object.keys(m)) if (!k.startsWith("_")) o[k] = m[k];
+  return o;
 }
 async function routeM365Diagnostic(env, body) {
   const upn = String(body.upn || "").trim().toLowerCase();
@@ -1028,7 +1036,7 @@ async function analyser(env, dossier, options) {
       etat_du_pc: ninja.diagnostic,
     },
     resultats_scripts: resultatsScripts,
-    microsoft365: microsoft365 || "non consulté (pas de tenant Microsoft 365 raccordé, ou ticket sans rapport avec un compte Microsoft 365)",
+    microsoft365: microsoft365Public(microsoft365) || "non consulté (pas de tenant Microsoft 365 raccordé, ou ticket sans rapport avec un compte Microsoft 365)",
     scripts_disponibles: scripts.filter(s => auto ? (s.lecture_seule || s.auto_autorise) : ((s.lecture_seule || s.auto_autorise) && !s.parametre_etapes && !s.parametre_message))
       .filter(s => !s.serveur_cible || serveurDuScript(s, ninja.serveurs, ninja.roles))
       .filter(s => auto || !s.parametre_compte)
@@ -1040,7 +1048,24 @@ async function analyser(env, dossier, options) {
     captures_du_client: images.length ? images.map(i => ({ fichier: i.nom, recue_le: i.le })) : "aucune capture d'écran lisible jointe",
   };
 
-  const { proposition: p, modele, usage } = await appelerClaude(env, contexte, images);
+  let { proposition: p, modele, usage } = await appelerClaude(env, contexte, images);
+
+  // Adresse Microsoft 365 repérée par Claude (souvent dans une capture) et pas encore lue : lecture puis second appel.
+  if (microsoft365 && microsoft365.domaines && Array.isArray(p.comptes_m365_a_lire)) {
+    const dejaLus = new Set((microsoft365.comptes || []).map(c => c.compte));
+    const aLire = [...new Set(p.comptes_m365_a_lire.map(a => String(a || "").trim().toLowerCase()))]
+      .filter(a => /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(a) && microsoft365.domaines.includes(a.split("@")[1]) && !dejaLus.has(a))
+      .slice(0, 2);
+    if (aLire.length) {
+      for (const a of aLire) microsoft365.comptes = (microsoft365.comptes || []).concat([await diagnosticCompteM365(env, microsoft365._tenantId, a, microsoft365._domaines, microsoft365._p1).catch(e => ({ compte: a, erreur: String((e && e.message) || e) }))]);
+      microsoft365.info = null;
+      contexte.microsoft365 = microsoft365Public(microsoft365);
+      const u1 = usage || {};
+      const r2 = await appelerClaude(env, contexte, images);
+      p = r2.proposition; modele = r2.modele;
+      usage = { input_tokens: (u1.input_tokens || 0) + ((r2.usage || {}).input_tokens || 0), output_tokens: (u1.output_tokens || 0) + ((r2.usage || {}).output_tokens || 0) };
+    }
+  }
 
   // --- Revalidation de la sortie de Claude ---
   const procOk = procedures.find(x => x.id === String(p.procedure_id)) || null;
@@ -2573,7 +2598,7 @@ async function routeProposer(env, body, auth) {
       const srv = s.serveur_cible ? serveurDuScript(s, a.ninja.serveurs, a.ninja.roles) : null;
       return { cle: s.cle, libelle: s.libelle, modifie: !s.lecture_seule, serveur: srv ? srv.hostname : null };
     }),
-    microsoft365: a.microsoft365 || null,
+    microsoft365: microsoft365Public(a.microsoft365) || null,
     usage: { entree: a.usage.input_tokens || 0, sortie: a.usage.output_tokens || 0, modele: a.modele },
   } };
 }

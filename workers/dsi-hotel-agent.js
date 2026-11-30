@@ -1098,6 +1098,16 @@ async function analyser(env, dossier, options) {
     // Sans PC identifié (ni plusieurs PC cités retenus), seuls les scripts réservés à un serveur de l'hôtel restent possibles
     propre.scripts_demandes = propre.scripts_demandes.filter(k => { const s = scripts.find(x => x.cle === k); return s && s.serveur_cible; });
   }
+  // Script demandant un compte AD sans compte_ad : repli sur le compte de session du PC identifié, uniquement
+  // si ce PC a été rattaché au demandeur (dernier utilisateur = demandeur) ou confirmé par un technicien.
+  if (!propre.compte_ad && propre.scripts_demandes.some(k => { const s = scripts.find(x => x.cle === k); return s && s.parametre_compte; })) {
+    const raison = String((ninja.identification && ninja.identification.raison) || "");
+    const util = String((ninja.diagnostic && ninja.diagnostic.utilisateur) || "").replace(/^.*\\/, "").replace(/@.*$/, "").trim();
+    if (/demandeur|choisi par le technicien/i.test(raison) && RE_COMPTE_AD.test(util) && !RE_COMPTE_SENSIBLE.test(util)) {
+      propre.compte_ad = util;
+      propre.analyse_interne = (propre.analyse_interne + "\n[Compte AD repris du dernier utilisateur du PC : " + util + "]").slice(0, 4000);
+    }
+  }
   propre.escalade = propre.statut === "technicien" || !procOk;
 
   return { propre, procOk, ninja, scripts, resultatsScripts, microsoft365, modele, usage, tour, toursMax };
@@ -1559,7 +1569,8 @@ async function choisirTicket(env) {
 }
 
 function reponseDeRepli(propre, technicien) {
-  const lignes = propre.verifications.filter(v => v.point).map(v => "- " + v.point + " : " + v.resultat);
+  // Seulement les constats (pas les contrôles « en cours » ni les noms de scripts)
+  const lignes = propre.verifications.filter(v => v.point && v.statut !== "inconnu" && !/ad_|script|ninja/i.test(v.point + " " + v.resultat)).map(v => "- " + v.point + " : " + v.resultat);
   return (lignes.length ? "Nous avons effectué les contrôles suivants sur votre poste :\n" + lignes.join("\n") + "\n\n" : "Nous avons bien pris en compte votre demande.\n\n") +
     (technicien ? "Un technicien DSI Hotel reprend votre demande et revient vers vous rapidement." : "Merci de nous indiquer si le problème persiste.");
 }

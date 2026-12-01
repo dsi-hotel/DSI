@@ -393,6 +393,7 @@ async function inventaireOrg(env, orgId) {
     // Un appareil sous « Windows Server » est un serveur, même si NinjaOne l'a classé poste de travail
     // (ex. HMGSVRDC02 à Métropole - Genève, rangé WINDOWS_WORKSTATION par NinjaOne)
     classe: osServeur(d) ? "WINDOWS_SERVER" : String(d.nodeClass || "").toUpperCase(),
+    classe_ninja: String(d.nodeClass || "").toUpperCase(),   // classe brute : WINDOWS_* = appareil avec agent NinjaOne
   });
   const osServeur = d => /windows\s+server/i.test(String((d.os && (d.os.name || d.os.caption)) || d.osName || ""));
   const estPoste = d => CLASSES_POSTES.includes(String(d.nodeClass || "").toUpperCase()) && !osServeur(d);
@@ -410,10 +411,10 @@ function serveurDuScript(s, serveurs, roles) {
   // Plusieurs appareils du même nom dans NinjaOne : la fiche « machine virtuelle » vue par l'hyperviseur (aucun agent,
   // les scripts n'y tournent pas) et la fiche Windows avec l'agent NinjaOne. On prend l'appareil Windows avec agent,
   // en ligne de préférence, sinon le plus récent.
-  // Nom Windows (systemName) ou, à défaut, nom affiché dans NinjaOne (ex. « VOCO-SRV-OPERA » pour WIN-JDJ43LET1HD)
-  let memes = (serveurs || []).filter(x => x.hostname === cible);
-  if (!memes.length) memes = (serveurs || []).filter(x => String(x.nom || "").trim().toUpperCase() === cible);
-  const agents = memes.filter(x => /^WINDOWS_/.test(String(x.classe || "")));
+  // Nom Windows (systemName) OU nom affiché dans NinjaOne : au VOCO Clichy, la fiche Windows avec agent s'appelle
+  // WIN-JDJ43LET1HD (affichée « VOCO-SRV-OPERA ») et la fiche VM de l'hyperviseur, sans agent, VOCO-SRV-OPERA.
+  const memes = (serveurs || []).filter(x => x.hostname === cible || String(x.nom || "").trim().toUpperCase() === cible);
+  const agents = memes.filter(x => /^WINDOWS_/.test(String(x.classe_ninja || x.classe || "")));
   const choix = agents.length ? agents : memes;
   return choix.find(x => x.en_ligne) || choix.sort((a, b) => Number(b.id) - Number(a.id))[0] || null;
 }
@@ -1185,11 +1186,12 @@ async function lancerScripts(env, orgId, deviceId, scripts, assistant, message, 
   const d = await ninjaGet(env, "/v2/device/" + encodeURIComponent(deviceId));
   if (String(d.organizationId) !== String(orgId)) throw Object.assign(new Error("Ce PC n'appartient pas à l'hôtel du ticket"), { status: 403 });
   const nomAppareil = nomCourt(d.systemName || d.dnsName || d.displayName);
+  const nomAffiche = String(d.displayName || "").trim().toUpperCase();
   const pourCeServeur = s => {
     const c = String(s.serveur_cible || "").trim().toUpperCase();
     // opt.roles ne contient que des appareils sous Windows Server (inventaireOrg), même classés poste par NinjaOne
     if (c.startsWith("@")) return !!(opt.roles && opt.roles[c]) && opt.roles[c] === nomAppareil;
-    return !!c && c === nomAppareil;
+    return !!c && (c === nomAppareil || c === nomAffiche);
   };
   if (!CLASSES_POSTES.includes(String(d.nodeClass || "").toUpperCase()) && !(scripts.length && scripts.every(pourCeServeur)))
     throw Object.assign(new Error("L'agent n'intervient que sur les postes de travail (sauf script réservé à ce serveur)"), { status: 403 });

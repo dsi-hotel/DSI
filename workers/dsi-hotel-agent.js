@@ -575,7 +575,7 @@ async function chargerTicket(env, ticketId) {
     const hs = await sbJson(env, `hotels?select=id,name,ninjaone_nom,account_email&id=eq.${t.hotel_id}`);
     hotel = (hs && hs[0]) || null;
   }
-  const msgs = (await sbJson(env, `ticket_messages?ticket_id=eq.${ticketId}&select=id,sender_role,sender_name,body,body_html,created_at&order=created_at.desc&limit=${MAX_MESSAGES}`)) || [];
+  const msgs = (await sbJson(env, `ticket_messages?ticket_id=eq.${ticketId}&select=id,sender_role,sender_name,body,body_html,created_at,email_message_id,mail_auth&order=created_at.desc&limit=${MAX_MESSAGES}`)) || [];
   msgs.reverse();
   const fichiers = (await sbJson(env, `ticket_fichiers?ticket_id=eq.${ticketId}&select=file_name,file_url,message_id,created_at&order=created_at.desc&limit=30`).catch(() => [])) || [];
   return { t, hotel, msgs, fichiers };
@@ -764,6 +764,17 @@ async function appelerClaude(env, contexte, images) {
 }
 
 /* ========================= Analyse (commune aux 2 modes) ========================= */
+
+// (01/12/2026) La demande vient-elle d'une source sûre ? Un mail dont l'expéditeur n'est pas authentifié
+// (DMARC ≠ pass, relevé par dsi-hotel-email dans mail_auth) peut être falsifié : dans ce cas, en automatique,
+// Oscar ne lance que des vérifications (scripts en lecture seule), jamais de correction ni de déverrouillage AD.
+function demandeOrigineSure(t, msgs) {
+  if (!t) return false;
+  const dernier = [...(msgs || [])].reverse().find(m => m.sender_role === "client");
+  if (dernier && dernier.email_message_id) return dernier.mail_auth === "pass";
+  if (["email", "notification"].includes(t.source)) return t.mail_auth === "pass";
+  return true; // formulaire du portail (compte connecté), téléphone, alertes internes
+}
 
 // Scripts que l'agent a le droit de lancer pour une procédure donnée.
 function scriptsAutorises(scripts, procedure, auto, serveurs, roles) {
@@ -1078,7 +1089,10 @@ async function analyser(env, dossier, options) {
 
   // --- Revalidation de la sortie de Claude ---
   const procOk = procedures.find(x => x.id === String(p.procedure_id)) || null;
-  const autorises = scriptsAutorises(scripts, procOk, auto, ninja.serveurs, ninja.roles);
+  const origineSure = demandeOrigineSure(t, msgs);
+  const autorises = scriptsAutorises(scripts, procOk, auto, ninja.serveurs, ninja.roles)
+    .filter(s => !auto || origineSure || s.lecture_seule);
+  if (auto && !origineSure) console.log(`Oscar : ticket ${t.reference || t.id} reçu d'un mail non authentifié (DMARC) : vérifications seulement, aucune correction.`);
   const clesAutorisees = new Set(autorises.map(s => s.cle));
   const propre = {
     procedure_id: procOk ? procOk.id : null,

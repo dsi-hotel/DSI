@@ -998,6 +998,7 @@ function App() {
     { key: "docs",       page: "sophos",             icon: "🔒", label: "Sécurité Anti Virus", grp: "sec" },
     { key: "docs",       page: "m365",               icon: "🛡️", label: "Sécurité Microsoft", grp: "sec" },
     { key: "docs",       page: "licences-m365",      icon: "🪪", label: "Licences Microsoft 365", grp: "sec" },
+    { key: "docs",       page: "audit-securite",     icon: "🔎", label: "Audit sécurité (lecture seule)", grp: "sec" },
     { key: "docs",       page: "checklist",          icon: "✅", label: "Check-list", grp: "sec" },
     { key: "docs",       page: "inventaire",         icon: "🗄️", label: "Inventaire serveurs", grp: "sec" },
     { key: "tickets",    page: "rapport-jour",       icon: "📄", label: "Rapport du jour", grp: "rap" },
@@ -8280,6 +8281,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
     mesHotels.map(h => React.createElement('option', { key: h.id, value: h.id, style: { color: "#111" } }, "🏨 " + h.name))
   );
 
+const auditSecuriteActif = !!((hotels || []).find(h => h.id === myHotelId) || {}).audit_securite;
 const nav = isAdmin
     ? (() => {
         const items = ADMIN_SECTIONS.filter(sectionVisible).filter(s => !(peutTdb && s.page === "completude")).map(s => ({ p: s.page, icon: s.icon, label: s.label, grp: s.grp }));
@@ -8319,7 +8321,9 @@ const nav = isAdmin
         ...(isSupervisor ? [{ p: "rapport-intervention", icon: "🔧", label: "Rapports d'intervention", grp: "rap" }] : []),
         ...(isSupervisor ? [{ p: "licences-m365", icon: "🪪", label: "Licences Microsoft 365", grp: "rap" }] : []),
         ...(isSupervisor ? [{ p: "capex", icon: "💰", label: "CAPEX", grp: "rap" }] : []),
-        ...(isSupervisor ? [{ p: "sauvegardes-client", icon: "💾", label: "Sauvegardes", grp: "rap" }] : [])
+        ...(isSupervisor ? [{ p: "sauvegardes-client", icon: "💾", label: "Sauvegardes", grp: "rap" }] : []),
+        // Audit sécurité (lecture seule) : seulement si activé pour l'établissement actif (hotels.audit_securite)
+        ...(isSupervisor && auditSecuriteActif ? [{ p: "audit-securite", icon: "🔎", label: "Audit sécurité", grp: "rap" }] : [])
       ];
   let content = null;
 
@@ -8746,6 +8750,11 @@ const nav = isAdmin
     setLmRapport, setLmRecherche, setLmVue
   });
 
+  // ---------- AUDIT SÉCURITÉ (lecture seule : AD + Microsoft 365 ; admin : tous les hôtels activés ; superviseur : le sien) ----------
+  if (page === "audit-securite" && (isAdmin || (isSupervisor && auditSecuriteActif))) content = Page_audit_securite({
+    hotels, isAdmin, myHotelId, mesHotels, setPage, isMobile
+  });
+
   // ---------- CLIENT : SAUVEGARDES (superviseur : tâches Veeam de son établissement, 30 jours) ----------
   if (page === "sauvegardes-client" && isSupervisor) content = Page_sauvegardes_client({
     content, svcData, svcErr, svcJob, svcLoading, loadSauvegardesClient, setSvcJob
@@ -8796,7 +8805,7 @@ const nav = isAdmin
   const nbAlertesDefenderMenu = isAdmin ? tickets.filter(t => estAlerteMicrosoft(t) && t.status !== "closed").length : 0;
   const nbAlertesSophosMenu = isAdmin ? tickets.filter(t => estAlerteSophos(t) && t.status !== "closed").length : 0;
   const nbAlertesBackupMenu = isAdmin ? tickets.filter(t => estAlerteBackup(t) && t.status !== "closed").length : 0;
-  const pageTitle = isAdmin ? (page === "accueil" ? "Tableau de bord" : page === "aide-interne" ? "Base de connaissances interne" : page === "suppr-ticket" ? "Suppression de ticket" : page === "admins" ? "Administrateurs" : page === "login-logs" ? "Journal des connexions" : page === "securite" ? "Double authentification — Appareils" : page === "client-admin" ? "Établissements" : page === "proc-admin" ? "Procédures clients" : page === "docs-techniques" ? "Infrastructure" : page === "tickets-admin" ? "Tickets" : page === "rapport-jour" ? "Rapport du jour — tickets ouverts" : page === "rapport-tickets" ? "Suivi des tickets" : page === "projets" ? "Projets" : page === "rapports" ? "Rapports d'intervention" : page === "ninjaone" ? "Rapports de sécurité" : page === "reponses-types" ? "Réponses types" : page === "backups" ? "Sauvegardes" : page === "completude" ? "Tableau de bord hôtels — complétude et conformité" : page === "sophos" ? "Sécurité Anti Virus" : page === "m365" ? "Sécurité Microsoft 365" : page === "licences-m365" ? "Licences Microsoft 365" : page === "checklist" ? "Check-list sécurité serveurs" : page === "inventaire" ? "Inventaire serveurs — versions, Care Pack, antivirus" : page === "planning" ? "Planning équipe" : page === "historique-comptes" ? "Historique des comptes" : page === "templates" ? "Créations / Modifications" : page === "capex" ? "CAPEX — Plan d'investissement" : "Procédures clients") : (page === "accueil" ? "Accueil" : page === "historique-comptes" ? "Historique des comptes" : page === "knowledge" ? "Procédures" : page === "mon-installation" ? "Mon infrastructure" : page === "contact" ? "Nouvelle demande" : page === "templates" ? "Créations / Modifications" : page === "tickets-client" ? "Mes demandes" : page === "rapport-securite" ? "Rapports de sécurité" : page === "rapport-intervention" ? "Rapports d'intervention" : page === "licences-m365" ? "Licences Microsoft 365" : page === "rapport-tickets" ? "Suivi des tickets" : page === "securite" ? "Mes téléphones (MFA)" : page === "capex" ? "CAPEX — Plan d'investissement" : page === "sauvegardes-client" ? "Sauvegardes" : "Procédure");
+  const pageTitle = isAdmin ? (page === "accueil" ? "Tableau de bord" : page === "aide-interne" ? "Base de connaissances interne" : page === "suppr-ticket" ? "Suppression de ticket" : page === "admins" ? "Administrateurs" : page === "login-logs" ? "Journal des connexions" : page === "securite" ? "Double authentification — Appareils" : page === "client-admin" ? "Établissements" : page === "proc-admin" ? "Procédures clients" : page === "docs-techniques" ? "Infrastructure" : page === "tickets-admin" ? "Tickets" : page === "rapport-jour" ? "Rapport du jour — tickets ouverts" : page === "rapport-tickets" ? "Suivi des tickets" : page === "projets" ? "Projets" : page === "rapports" ? "Rapports d'intervention" : page === "ninjaone" ? "Rapports de sécurité" : page === "reponses-types" ? "Réponses types" : page === "backups" ? "Sauvegardes" : page === "completude" ? "Tableau de bord hôtels — complétude et conformité" : page === "sophos" ? "Sécurité Anti Virus" : page === "m365" ? "Sécurité Microsoft 365" : page === "licences-m365" ? "Licences Microsoft 365" : page === "audit-securite" ? "Audit sécurité — lecture seule" : page === "checklist" ? "Check-list sécurité serveurs" : page === "inventaire" ? "Inventaire serveurs — versions, Care Pack, antivirus" : page === "planning" ? "Planning équipe" : page === "historique-comptes" ? "Historique des comptes" : page === "templates" ? "Créations / Modifications" : page === "capex" ? "CAPEX — Plan d'investissement" : "Procédures clients") : (page === "accueil" ? "Accueil" : page === "historique-comptes" ? "Historique des comptes" : page === "knowledge" ? "Procédures" : page === "mon-installation" ? "Mon infrastructure" : page === "contact" ? "Nouvelle demande" : page === "templates" ? "Créations / Modifications" : page === "tickets-client" ? "Mes demandes" : page === "rapport-securite" ? "Rapports de sécurité" : page === "rapport-intervention" ? "Rapports d'intervention" : page === "licences-m365" ? "Licences Microsoft 365" : page === "rapport-tickets" ? "Suivi des tickets" : page === "securite" ? "Mes téléphones (MFA)" : page === "capex" ? "CAPEX — Plan d'investissement" : page === "sauvegardes-client" ? "Sauvegardes" : page === "audit-securite" ? "Audit sécurité — lecture seule" : "Procédure");
 
   // Styles de la barre latérale : escamotable sur mobile, fixe au défilement sur desktop
   const sidebarStyle = isMobile
@@ -8908,7 +8917,7 @@ const nav = isAdmin
     "login-logs": "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2", securite: "M7 2h10v20H7zM11 18h2", "suppr-ticket": "M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14",
     contact: "M3 5h18v14H3zM3 6l9 7 9-7", "tickets-client": "M3 5h18v4a3 3 0 0 0 0 6v4H3v-4a3 3 0 0 0 0-6zM14 5v14",
     knowledge: "M2 5h7a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H2zM22 5h-7a3 3 0 0 0-3 3v12a2 2 0 0 1 2-2h7z", "mon-installation": "M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01",
-    "sauvegardes-client": "M5 3h11l3 3v15H5zM8 3v5h7V3M8 14h8v7H8z",
+    "sauvegardes-client": "M5 3h11l3 3v15H5zM8 3v5h7V3M8 14h8v7H8z", "audit-securite": "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-5-5",
     "rapport-securite": "M3 4h18v12H3zM8 20h8M12 16v4", "rapport-intervention": "M15 4a5 5 0 0 0-5 6L3 17l4 4 7-7a5 5 0 0 0 6-5l-3 2-3-1-1-3z",
     _sup: "M4 14v-2a8 8 0 0 1 16 0v2M4 14h3v6H4zM17 14h3v6h-3z", _cli: "M4 21V4h11v17M15 9h5v12M8 8h3M8 12h3M8 16h3M2 21h20",
     _sec: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z", _org: "M3 5h18v16H3zM3 10h18M8 3v4M16 3v4", _rap: "M3 6h6l2 2h10v11H3z",
@@ -8924,7 +8933,7 @@ const nav = isAdmin
     "login-logs": "Historique des connexions", securite: "Appareils de double authentification", "suppr-ticket": "Supprimer définitivement un ticket",
     contact: "Envoyer une demande au support", "tickets-client": "Suivre vos demandes", knowledge: "Guides et procédures", "mon-installation": "Équipements et réseau de l'hôtel",
     "rapport-securite": "État de sécurité de vos postes", "rapport-intervention": "Comptes rendus de nos interventions",
-    "sauvegardes-client": "État de vos sauvegardes"
+    "sauvegardes-client": "État de vos sauvegardes", "audit-securite": "Comptes, droits et connexions (lecture seule)"
   };
   const GROUP_ORDER = ["assist", "sup", "hotel", "cli", "sec", "org", "rap", "adm"];
   const GROUP_SVG = { assist: "_sup", sup: "_sup", hotel: "_cli", cli: "_cli", sec: "_sec", org: "_org", rap: "_rap", adm: "admins" };

@@ -1938,7 +1938,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
         if (!adminApiReady) { setClientErr("La création de clients nécessite le Worker admin (voir instructions de déploiement). En attendant, créez le compte manuellement dans Supabase → Authentication → Users."); setSavingClient(false); return; }
         const result = await callAdminApi("/admin/create-client", {
           email: clientForm.email, password: clientForm.pw, hotelName: clientForm.name,
-          city: clientForm.city, stars: clientForm.stars, phone: clientForm.phone, logoUrl: logoUrl || null,
+          city: clientForm.city, stars: clientForm.stars, phone: clientForm.phone, logoUrl: logoUrl ? versAdressePublique(logoUrl) : null,
           standardEmail: (clientForm.stdEmail || "").trim() || null,
           standardPassword: (clientForm.stdPw || "").trim() || null
         });
@@ -2535,10 +2535,9 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
       const { data: fichiers } = await sb.from("ticket_fichiers").select("file_url").eq("ticket_id", supprTicket.id);
       const chemins = [];
       (fichiers || []).forEach(f => {
-        const u = f.file_url || "";
-        const marqueur = "/public/" + STORAGE_BUCKET + "/";
-        const i = u.indexOf(marqueur);
-        if (i !== -1) chemins.push(decodeURIComponent(u.slice(i + marqueur.length)));
+        // Adresse publique ou lien signé (stockage privé) : on retrouve le chemin du fichier
+        const c = cheminStockage(f.file_url);
+        if (c) chemins.push(c);
       });
       if (chemins.length > 0) {
         try { await sb.storage.from(STORAGE_BUCKET).remove(chemins); }

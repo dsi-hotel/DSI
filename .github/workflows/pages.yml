@@ -24,10 +24,16 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url || steps.deployment2.outputs.page_url || steps.deployment3.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - name: Préparer le site (sans .git ni .github)
+      # Sécurité (01/12/2026) : on ne publie QUE les fichiers du site (liste blanche).
+      # Le code des Workers (workers/), les scripts NinjaOne (ninjaone/), le SQL (supabase/)
+      # et la documentation restent dans le dépôt mais ne sont plus mis en ligne.
+      # Pour publier une nouvelle page, l'ajouter à la liste ci-dessous.
+      - name: Préparer le site (liste blanche)
         run: |
           mkdir _site
-          rsync -a --exclude '.git' --exclude '.github' --exclude '_site' ./ _site/
+          cp index.html rh.html tableau.html CNAME .nojekyll _site/
+          cp -r js img _site/
+          echo "Fichiers publiés :" && find _site -type f | sort
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

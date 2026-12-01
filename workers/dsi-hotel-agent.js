@@ -2632,7 +2632,7 @@ async function auditHotel(env, hotelId) {
 async function auditAdLancer(env, hotel) {
   await auditMaj(env, hotel.id, "ad", { statut: "en_cours", demande_le: new Date().toISOString(), erreur: null });
   try {
-    const c = await provDc(env, hotel);
+    const c = await auditDc(env, hotel);
     if (!c.dc) throw new Error(c.erreur || "contrôleur de domaine introuvable");
     const s = await provScript(env, "audit_ad");
     const jeton = await provLancer(env, c.org.id, c.dc, s, {}, null);
@@ -2643,6 +2643,29 @@ async function auditAdLancer(env, hotel) {
     await auditMaj(env, hotel.id, "ad", { statut: "erreur", erreur: m, jeton: null });
     return { ok: false, erreur: m };
   }
+}
+// DC pour l'audit (LECTURE SEULE) : la règle stricte du provisioning (un seul candidat) d'abord ; si plusieurs DC sont
+// déclarés en ligne (ex. « DC » et « OPERA — DC + DATA »), on prend le meilleur candidat : tous les DC ont le même annuaire.
+// Ordre : rôle « DC » / « AD » seul dans l'inventaire, puis nom de type DC, puis ordre alphabétique ; jamais un nom « OLD ».
+async function auditDc(env, hotel) {
+  const c = await provDc(env, hotel);
+  if (c.dc || !c.org) return c;
+  const inv = await inventaireOrg(env, c.org.id);
+  const windows = (inv.serveurs || []).filter(x => x.classe === "WINDOWS_SERVER" && x.en_ligne && !/old|ancien|restore/i.test(x.hostname));
+  let decl = [];
+  try { decl = (await sbJson(env, `inventaire_serveurs?select=nom,role&hotel_id=eq.${hotel.id}`)) || []; } catch (_) {}
+  const RE_ROLE = /\b(AD|DC|active directory|contr[oô]leur de domaine|ADDS)\b/i;
+  const note = x => {
+    const d = decl.find(y => nomCourt(y.nom) === x.hostname);
+    const role = String((d && d.role) || "").trim();
+    if (/^(AD|DC|ADDS|AD\s*DS|active directory)$/i.test(role)) return 0;
+    if (RE_NOM_DC.test(x.hostname)) return 1;
+    if (RE_ROLE.test(role)) return 2;
+    return 9;
+  };
+  const cands = windows.map(x => ({ x, n: note(x) })).filter(o => o.n < 9).sort((a, b) => a.n - b.n || a.x.hostname.localeCompare(b.x.hostname));
+  if (!cands.length) return c;
+  return { org: c.org, dc: cands[0].x };
 }
 async function auditAdRetour(env, ligne) {
   const rows = await sbJson(env, `audit_securite?jeton=eq.${String(ligne.jeton).replace(/[^A-Za-z0-9]/g, "")}&domaine=eq.ad&select=hotel_id`);

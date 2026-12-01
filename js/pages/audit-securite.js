@@ -15,11 +15,16 @@ const audJours = (iso) => { if (!iso) return null; const t = new Date(iso).getTi
 const audDate = (iso) => { try { return iso ? new Date(iso.length === 10 ? iso + "T12:00:00" : iso).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" }) : "—"; } catch (e) { return "—"; } };
 const audDateH = (iso) => { try { return iso ? new Date(iso).toLocaleString("fr-FR", { timeZone: "Europe/Paris", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—"; } catch (e) { return "—"; } };
 
-// Points d'attention calculés à partir de l'export AD
+// Points d'attention : { n: haut | moyen | info | ok, t: constat, p: pourquoi c'est important, a: que faire, l: éléments concernés }
+// Comptes techniques écartés des alertes « utilisateur » :
+//   - AD : comptes d'approbation entre domaines (nom finissant par $, sans mot de passe utilisateur par nature) ;
+//   - M365 : compte de synchronisation Entra Connect (ne peut pas faire de MFA, protégé autrement).
+const audTechAd = x => /\$$/.test(String(x.s || ""));
+const audTechM365 = x => /^(ADToAADSyncServiceAccount|Sync_)/i.test(String(x.upn || "")) || (x.roles || []).some(r => /directory synchronization|synchronisation d.annuaire/i.test(r));
 function audConstatsAd(d) {
   const out = [];
   if (!d) return out;
-  const c = d.comptes || [];
+  const c = (d.comptes || []).filter(x => !audTechAd(x));
   const actifs = c.filter(x => x.a && !x.i);
   const inactifs = actifs.filter(x => { const j = audJours(x.dc); return j == null || j > 90; });
   const nExpire = actifs.filter(x => x.ne);
@@ -28,47 +33,69 @@ function audConstatsAd(d) {
   const vieuxMdp = actifs.filter(x => { const j = audJours(x.mp); return j != null && j > 365; });
   const priv = c.filter(x => x.p && x.a);
   const s = d.strategie || {};
-  if (nonRequis.length) out.push({ n: "haut", t: nonRequis.length + " compte(s) actif(s) pouvant n'avoir AUCUN mot de passe (« mot de passe non requis »)", l: nonRequis.map(x => x.s) });
-  if (s.longueurMin != null && s.longueurMin < 10) out.push({ n: "moyen", t: "Longueur minimale des mots de passe : " + s.longueurMin + " caractères (recommandé : 12 ou plus)" });
-  if (s.complexite === false) out.push({ n: "haut", t: "Complexité des mots de passe désactivée" });
-  if (s.verrouillageSeuil === 0) out.push({ n: "moyen", t: "Aucun verrouillage de compte après des essais de mot de passe ratés" });
-  if (s.chiffrementReversible) out.push({ n: "haut", t: "Chiffrement réversible des mots de passe activé" });
-  if (priv.length > 5) out.push({ n: "moyen", t: priv.length + " comptes actifs avec des droits élevés (groupes privilégiés)", l: priv.map(x => x.s) });
-  if (inactifs.length) out.push({ n: "moyen", t: inactifs.length + " compte(s) actif(s) sans connexion depuis plus de 90 jours", l: inactifs.map(x => x.s) });
-  if (nExpire.length) out.push({ n: "moyen", t: nExpire.length + " compte(s) actif(s) dont le mot de passe n'expire jamais", l: nExpire.map(x => x.s) });
-  if (vieuxMdp.length) out.push({ n: "info", t: vieuxMdp.length + " compte(s) actif(s) avec un mot de passe inchangé depuis plus d'un an", l: vieuxMdp.map(x => x.s) });
-  if (verrouilles.length) out.push({ n: "info", t: verrouilles.length + " compte(s) verrouillé(s) au moment de la lecture", l: verrouilles.map(x => x.s) });
+  const ok = t => out.push({ n: "ok", t });
+  if (nonRequis.length) out.push({ n: "haut", t: "Comptes pouvant n'avoir aucun mot de passe", l: nonRequis.map(x => x.s),
+    p: "L'option « mot de passe non requis » permet de laisser le mot de passe vide.", a: "Retirer l'option et imposer un mot de passe." });
+  else ok("Tous les comptes actifs exigent un mot de passe");
+  if (s.complexite === false) out.push({ n: "haut", t: "Complexité des mots de passe désactivée", p: "Des mots de passe simples (« hotel2026 ») sont acceptés.", a: "Activer la complexité dans la stratégie du domaine." });
+  else if (s.complexite) ok("Complexité des mots de passe activée");
+  if (s.chiffrementReversible) out.push({ n: "haut", t: "Chiffrement réversible des mots de passe activé", p: "Les mots de passe peuvent être relus en clair.", a: "Désactiver l'option dans la stratégie du domaine." });
+  if (s.verrouillageSeuil === 0) out.push({ n: "moyen", t: "Pas de verrouillage après des essais ratés", p: "Un attaquant peut essayer des mots de passe sans limite.", a: "Verrouiller le compte après 10 essais, pendant 15 à 30 minutes." });
+  else if (s.verrouillageSeuil) ok("Verrouillage après " + s.verrouillageSeuil + " essais ratés");
+  if (s.longueurMin != null && s.longueurMin < 10) out.push({ n: "moyen", t: "Mots de passe trop courts autorisés (" + s.longueurMin + " caractères)", p: "Un mot de passe court se devine plus vite.", a: "Passer la longueur minimale à 12 caractères." });
+  else if (s.longueurMin) ok("Longueur minimale des mots de passe : " + s.longueurMin + " caractères");
+  if (inactifs.length) out.push({ n: "moyen", t: "Comptes actifs inutilisés depuis plus de 90 jours", l: inactifs.map(x => x.s),
+    p: "Un compte oublié (ancien salarié, prestataire) reste une porte d'entrée.", a: "Désactiver ceux qui ne servent plus." });
+  else ok("Aucun compte actif inutilisé depuis plus de 90 jours");
+  if (nExpire.length) out.push({ n: "moyen", t: "Mots de passe qui n'expirent jamais", l: nExpire.map(x => x.s),
+    p: "Souvent normal pour des comptes de service (interfaces, scanners), à éviter pour des personnes.", a: "Vérifier qu'il s'agit bien de comptes de service." });
+  if (priv.length > 5) out.push({ n: "moyen", t: "Beaucoup de comptes administrateurs (" + priv.length + ")", l: priv.map(x => x.s), p: "Chaque compte administrateur est une cible de choix.", a: "Garder le strict nécessaire." });
+  else ok(priv.length + " compte(s) administrateur(s) actif(s)");
+  if (vieuxMdp.length) out.push({ n: "info", t: "Mots de passe inchangés depuis plus d'un an", l: vieuxMdp.map(x => x.s) });
+  if (verrouilles.length) out.push({ n: "info", t: "Comptes verrouillés au moment de la lecture", l: verrouilles.map(x => x.s) });
   const jk = audJours(d.krbtgtMdp);
-  if (jk != null && jk > 180) out.push({ n: "info", t: "Mot de passe du compte krbtgt changé il y a " + jk + " jours (recommandé : tous les 180 jours)" });
-  if (d.adminIntegre && d.adminIntegre.actif) out.push({ n: "info", t: "Compte Administrateur intégré actif (dernière connexion : " + audDate(d.adminIntegre.dc) + ")" });
+  if (jk != null && jk > 180) out.push({ n: "info", t: "Mot de passe krbtgt changé il y a " + jk + " jours", p: "Recommandé : tous les 180 jours." });
+  if (d.adminIntegre && d.adminIntegre.actif) out.push({ n: "info", t: "Compte Administrateur intégré actif", p: "Dernière connexion : " + audDate(d.adminIntegre.dc) + "." });
   const oi = (d.ordinateurs && d.ordinateurs.inactifs90) || [];
-  if (oi.length) out.push({ n: "info", t: oi.length + " ordinateur(s) actif(s) dans l'annuaire sans connexion depuis plus de 90 jours", l: oi.map(x => x.nom) });
-  if (!out.some(x => x.n !== "info")) out.unshift({ n: "ok", t: "Aucun point bloquant détecté dans l'Active Directory" });
+  if (oi.length) out.push({ n: "info", t: "Ordinateurs sans connexion depuis plus de 90 jours", l: oi.map(x => x.nom) });
+  if (d.corbeilleAd) ok("Corbeille Active Directory activée");
   return out;
 }
 function audConstatsM365(d) {
   const out = [];
   if (!d) return out;
-  const c = d.comptes || [];
+  const c = (d.comptes || []).filter(x => !audTechM365(x));
+  const ok = t => out.push({ n: "ok", t });
   const adminsSansMfa = c.filter(x => x.actif && x.roles.length && x.mfa === false);
   const sansMfa = c.filter(x => x.actif && !x.invite && x.licencie && x.mfa === false);
-  const regles = (d.transferts && d.transferts.regles) || [];
-  const ext = regles.filter(r => r.externe && r.active);
+  const tr = d.transferts || {};
+  const ext = (tr.regles || []).filter(r => r.externe && r.active);
   const etr = ((d.connexions && d.connexions.evenements) || []).filter(e => e.etranger && !e.echec);
   const globaux = ((d.rolesAdmin || []).find(r => /global administrator|administrateur général/i.test(r.role)) || { membres: [] }).membres;
-  if (adminsSansMfa.length) out.push({ n: "haut", t: adminsSansMfa.length + " compte(s) administrateur(s) sans MFA", l: adminsSansMfa.map(x => x.upn) });
-  if (ext.length) out.push({ n: "haut", t: ext.length + " règle(s) de boîte transférant des mails vers l'extérieur", l: ext.map(r => r.boite + " → " + r.destinataires.join(", ")) });
-  if (etr.length) out.push({ n: "haut", t: etr.length + " connexion(s) RÉUSSIE(S) depuis l'étranger (7 jours)", l: [...new Set(etr.map(e => e.compte + " (" + e.pays + ")"))] });
-  if (d.securiteParDefaut === false && !(d.accesConditionnel || []).some(p => p.etat === "enabled")) out.push({ n: "haut", t: "Ni « Paramètres de sécurité par défaut » ni stratégie d'accès conditionnel active" });
-  if (globaux.length > 4) out.push({ n: "moyen", t: globaux.length + " administrateurs généraux (recommandé : 2 à 4)", l: globaux.map(m => m.upn || m.nom) });
-  if (sansMfa.length) out.push({ n: "moyen", t: sansMfa.length + " compte(s) utilisateur(s) sans méthode MFA enregistrée", l: sansMfa.map(x => x.upn) });
-  const inact = c.filter(x => x.inactif90);
-  if (inact.length) out.push({ n: "moyen", t: inact.length + " compte(s) actif(s) sans connexion depuis plus de 90 jours", l: inact.map(x => x.upn) });
+  const caActif = (d.accesConditionnel || []).some(p => p.etat === "enabled");
+  if (adminsSansMfa.length) out.push({ n: "haut", t: "Administrateurs sans double authentification (MFA)", l: adminsSansMfa.map(x => x.upn),
+    p: "Un mot de passe administrateur volé suffit pour prendre la main sur tout le tenant.", a: "Enregistrer une méthode MFA sur ces comptes." });
+  else ok("Tous les administrateurs ont la MFA");
+  if (ext.length) out.push({ n: "haut", t: "Mails transférés automatiquement vers l'extérieur", l: ext.map(r => r.boite + " → " + r.destinataires.join(", ")),
+    p: "C'est le signe classique d'une boîte piratée, ou une fuite de données.", a: "Vérifier chaque règle avec l'utilisateur, supprimer celles qui ne sont pas voulues." });
+  else if (tr.regles) ok("Aucun transfert automatique de mails vers l'extérieur");
+  if (d.securiteParDefaut === false && !caActif) out.push({ n: "haut", t: "Aucune protection des connexions activée", p: "Ni « Paramètres de sécurité par défaut » ni accès conditionnel.", a: "Activer l'un des deux." });
+  else ok(caActif ? "Accès conditionnel actif" : "Paramètres de sécurité par défaut activés");
+  if (etr.length) {
+    const parCompte = {};
+    etr.forEach(e => { const k = e.compte + " (" + e.pays + ")"; parCompte[k] = (parCompte[k] || 0) + 1; });
+    out.push({ n: "moyen", t: "Connexions réussies depuis l'étranger (7 jours)", l: Object.entries(parCompte).map(([k, n]) => k + " × " + n),
+      p: "Normal pour un déplacement ou un prestataire basé à l'étranger, suspect sinon.", a: "Confirmer que ces connexions sont connues." });
+  } else if (d.connexions) ok("Aucune connexion réussie depuis l'étranger sur 7 jours");
+  if (sansMfa.length) out.push({ n: "moyen", t: "Utilisateurs sans double authentification (MFA)", l: sansMfa.map(x => x.upn), p: "Ces comptes ne sont protégés que par leur mot de passe.", a: "Faire enregistrer une méthode MFA." });
+  else ok("Tous les utilisateurs ont la MFA");
+  if (globaux.length > 4) out.push({ n: "moyen", t: "Trop d'administrateurs généraux (" + globaux.length + ")", l: globaux.map(m => m.upn || m.nom), p: "Recommandé : 2 à 4.", a: "Donner des rôles plus limités quand c'est possible." });
+  const inact = c.filter(x => x.inactif90 && !x.invite);
+  if (inact.length) out.push({ n: "moyen", t: "Comptes actifs inutilisés depuis plus de 90 jours", l: inact.map(x => x.upn), p: "Un compte oublié reste une porte d'entrée et une licence payée.", a: "Désactiver ceux qui ne servent plus." });
   const inv = c.filter(x => x.invite);
-  if (inv.length) out.push({ n: "info", t: inv.length + " compte(s) invité(s) externes (Teams / partage)", l: inv.map(x => x.upn) });
+  if (inv.length) out.push({ n: "info", t: "Invités externes (Teams, partages)", l: inv.map(x => x.upn) });
   const cx = d.connexions;
-  if (cx && cx.echecs) out.push({ n: "info", t: cx.echecs + " tentative(s) de connexion en échec sur 7 jours (détail dans l'onglet Microsoft 365)" });
-  if (!out.some(x => x.n !== "info")) out.unshift({ n: "ok", t: "Aucun point bloquant détecté dans Microsoft 365" });
+  if (cx && cx.echecs) out.push({ n: "info", t: cx.echecs + " tentatives de connexion échouées sur 7 jours", p: "Détail dans l'onglet Microsoft 365." });
   return out;
 }
 
@@ -151,16 +178,6 @@ function AuditSecurite({ hotels, isAdmin, myHotelId, mesHotels, setPage, isMobil
       l.statut === "erreur" && past("dernière collecte en échec", "moyen"),
       isAdmin && l.statut === "erreur" && l.erreur && hc('span', { style: { color: "#C53030" } }, l.erreur));
   };
-  const listeConstats = (cs) => cs.map((x, i) => {
-    const v = AUD_NIV[x.n]; const cle = x.t;
-    return hc('div', { key: i, style: { display: "flex", gap: 8, padding: "8px 10px", borderRadius: 8, background: v.bg, marginBottom: 6, fontSize: 12.5, color: "#333", lineHeight: 1.5 } },
-      hc('span', null, v.i),
-      hc('div', { style: { flex: 1, minWidth: 0 } },
-        hc('div', { style: { color: v.c, fontWeight: 600 } }, x.t),
-        x.l && x.l.length > 0 && hc('div', null,
-          hc('button', { onClick: () => setOuverts(o => ({ ...o, [cle]: !o[cle] })), style: { border: "none", background: "none", color: "#2B6CB0", fontSize: 11.5, cursor: "pointer", padding: 0 } }, ouverts[cle] ? "Masquer la liste" : "Voir la liste (" + x.l.length + ")"),
-          ouverts[cle] && hc('div', { style: { fontSize: 11.5, color: "#555", marginTop: 4, wordBreak: "break-word" } }, x.l.slice(0, 200).join(" · ")))));
-  });
   const q = recherche.trim().toLowerCase();
   const champRecherche = (ph) => hc('input', { value: recherche, onChange: e => setRecherche(e.target.value), placeholder: ph, style: { padding: "7px 10px", border: "1px solid #DDD", borderRadius: 7, fontSize: 12.5, minWidth: 220, flex: isMobile ? "1 1 100%" : "0 1 280px" } });
   const filtres = (opts) => hc('select', { value: filtre, onChange: e => setFiltre(e.target.value), style: { padding: "7px 10px", border: "1px solid #DDD", borderRadius: 7, fontSize: 12.5 } }, opts.map(([v, l]) => hc('option', { key: v, value: v }, l)));
@@ -187,16 +204,100 @@ function AuditSecurite({ hotels, isAdmin, myHotelId, mesHotels, setPage, isMobil
 
   if (isAdmin && !hid) return hc('div', null, entete);
 
-  // ---------- Synthèse ----------
-  const vueSynthese = () => hc('div', null,
-    hc('div', { style: { display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 16 } },
-      tuile("Comptes AD actifs", ad ? (ad.comptes || []).filter(x => x.a && !x.i).length : null, null, ad ? (ad.nbComptesTotal || 0) + " comptes au total" : "pas encore lu"),
-      tuile("Comptes AD à privilèges", ad ? (ad.comptes || []).filter(x => x.p && x.a).length : null, null, "groupes administrateurs"),
-      tuile("Comptes Microsoft 365", m3 ? m3.totaux.comptes : null, null, m3 ? m3.totaux.invites + " invité(s)" : "pas encore lu"),
-      tuile("Admins Microsoft 365", m3 ? m3.totaux.admins : null, null, "rôles d'administration"),
-      tuile("Sans MFA", m3 ? m3.totaux.sansMfa : null, m3 && m3.totaux.sansMfa ? "#DD6B20" : "#2F855A", "comptes Microsoft 365")),
-    carte("Active Directory — points d'attention", null, etatLigne(lignes.ad, "Active Directory"), ad && listeConstats(cAd)),
-    carte("Microsoft 365 — points d'attention", null, etatLigne(lignes.m365, "Microsoft 365"), m3 && listeConstats(cM3)));
+  // ---------- Synthèse : verdict, puis points classés par gravité, puis ce qui est conforme ----------
+  const GROUPES = [
+    { n: "haut", titre: "À corriger", sous: "risque réel, à traiter en priorité", c: "#C53030", bg: "#FDECEC", bord: "#F5B5B5" },
+    { n: "moyen", titre: "À surveiller", sous: "à vérifier ou à améliorer", c: "#B7791F", bg: "#FFF8EB", bord: "#F6D9A8" },
+    { n: "info", titre: "Pour information", sous: "", c: "#2B6CB0", bg: "#F3F8FE", bord: "#D3E4F8" },
+  ];
+  const puces = (l, cle) => {
+    if (!l || !l.length) return null;
+    const tout = ouverts[cle];
+    const vis = tout ? l.slice(0, 300) : l.slice(0, 6);
+    return hc('div', { style: { display: "flex", flexWrap: "wrap", gap: 5, marginTop: 8 } },
+      vis.map((x, i) => hc('span', { key: i, style: { fontSize: 11.5, background: "white", border: "1px solid #E2E2EA", borderRadius: 6, padding: "2px 8px", color: "#333", wordBreak: "break-all" } }, x)),
+      l.length > 6 && hc('button', { onClick: () => setOuverts(o => ({ ...o, [cle]: !o[cle] })), style: { fontSize: 11.5, border: "none", background: "none", color: "#2B6CB0", cursor: "pointer", padding: "2px 4px" } }, tout ? "réduire" : "+ " + (l.length - 6) + " autre(s)"));
+  };
+  const pointCarte = (x, g, cle) => hc('div', { key: cle, style: { background: g.bg, border: "1px solid " + g.bord, borderLeft: "4px solid " + g.c, borderRadius: 9, padding: "11px 14px", marginBottom: 8 } },
+    hc('div', { style: { display: "flex", alignItems: "baseline", gap: 8 } },
+      hc('div', { style: { fontSize: 13.5, fontWeight: 700, color: "#1a1a3e", flex: 1 } }, x.t),
+      x.l && x.l.length > 0 && hc('span', { style: { fontSize: 12, fontWeight: 700, color: g.c, background: "white", borderRadius: 20, padding: "1px 9px", whiteSpace: "nowrap" } }, x.l.length)),
+    (x.p || x.a) && hc('div', { style: { fontSize: 12, color: "#555", marginTop: 4, lineHeight: 1.55 } },
+      x.p && hc('span', null, x.p + " "),
+      x.a && hc('span', null, hc('b', { style: { color: "#333" } }, "À faire : "), x.a)),
+    puces(x.l, cle));
+  const blocDomaine = (titre, icone, ligne, cs, chiffres, ongletCible) => {
+    const pts = cs.filter(x => x.n !== "ok"), oks = cs.filter(x => x.n === "ok");
+    const nb = n => pts.filter(x => x.n === n).length;
+    const etat = !ligne || !ligne.donnees ? { t: "Pas encore de données", c: "#888", bg: "#F3F3F7" }
+      : nb("haut") ? { t: nb("haut") + " point(s) à corriger", c: "#C53030", bg: "#FDECEC" }
+      : nb("moyen") ? { t: nb("moyen") + " point(s) à surveiller", c: "#B7791F", bg: "#FFF6E5" }
+      : { t: "Conforme", c: "#2F855A", bg: "#EAF7EF" };
+    const cleInfo = titre + ":info", cleOk = titre + ":ok";
+    return hc('div', { style: { background: "white", border: "1px solid #E8E8F0", borderRadius: 12, padding: "16px 18px", marginBottom: 18 } },
+      hc('div', { style: { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 4 } },
+        hc('span', { style: { fontSize: 20 } }, icone),
+        hc('div', { style: { fontSize: 16, fontWeight: 700, color: "#1a1a3e" } }, titre),
+        hc('span', { style: { fontSize: 12, fontWeight: 700, color: etat.c, background: etat.bg, borderRadius: 20, padding: "3px 11px" } }, etat.t),
+        hc('button', { onClick: () => { setOnglet(ongletCible); setRecherche(""); setFiltre("tous"); }, style: { marginLeft: "auto", fontSize: 12, border: "1px solid #DDD", background: "white", borderRadius: 7, padding: "5px 11px", cursor: "pointer", color: "#555" } }, "Voir le détail →")),
+      etatLigne(ligne, titre),
+      ligne && ligne.donnees && hc('div', null,
+        hc('div', { style: { display: "flex", gap: 10, flexWrap: "wrap", margin: "6px 0 16px" } }, chiffres.map(([l, v], i) =>
+          hc('div', { key: i, style: { flex: "1 1 120px", background: "#F8F8FB", borderRadius: 8, padding: "8px 12px" } },
+            hc('div', { style: { fontSize: 19, fontWeight: 700, color: "#0F0F24" } }, v == null ? "—" : String(v)),
+            hc('div', { style: { fontSize: 11, color: "#888" } }, l)))),
+        GROUPES.filter(g => g.n !== "info").map(g => {
+          const l = pts.filter(x => x.n === g.n);
+          if (!l.length) return null;
+          return hc('div', { key: g.n, style: { marginBottom: 12 } },
+            hc('div', { style: { fontSize: 12, fontWeight: 700, color: g.c, textTransform: "uppercase", letterSpacing: ".04em", marginBottom: 7 } }, g.titre + " · " + l.length, hc('span', { style: { fontWeight: 400, textTransform: "none", letterSpacing: 0, color: "#999", marginLeft: 6 } }, g.sous)),
+            l.map((x, i) => pointCarte(x, g, titre + g.n + i)));
+        }),
+        !nb("haut") && !nb("moyen") && hc('div', { style: { fontSize: 13, color: "#2F855A", fontWeight: 600, marginBottom: 12 } }, "✅ Aucun point à corriger ni à surveiller."),
+        hc('div', { style: { display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 } },
+          nb("info") > 0 && hc('button', { onClick: () => setOuverts(o => ({ ...o, [cleInfo]: !o[cleInfo] })), style: { fontSize: 12, border: "1px solid #D3E4F8", background: "#F3F8FE", color: "#2B6CB0", borderRadius: 7, padding: "5px 11px", cursor: "pointer" } }, (ouverts[cleInfo] ? "▾ " : "▸ ") + "Pour information (" + nb("info") + ")"),
+          oks.length > 0 && hc('button', { onClick: () => setOuverts(o => ({ ...o, [cleOk]: !o[cleOk] })), style: { fontSize: 12, border: "1px solid #CDEBD8", background: "#EAF7EF", color: "#2F855A", borderRadius: 7, padding: "5px 11px", cursor: "pointer" } }, (ouverts[cleOk] ? "▾ " : "▸ ") + "Ce qui est conforme (" + oks.length + ")")),
+        ouverts[cleInfo] && hc('div', { style: { marginTop: 10 } }, pts.filter(x => x.n === "info").map((x, i) => pointCarte(x, GROUPES[2], titre + "info" + i))),
+        ouverts[cleOk] && hc('div', { style: { marginTop: 10, display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: "4px 16px" } },
+          oks.map((x, i) => hc('div', { key: i, style: { fontSize: 12.5, color: "#2F855A", padding: "3px 0" } }, "✓ " + x.t)))));
+  };
+  const vueSynthese = () => {
+    const tous = cAd.concat(cM3);
+    const n = k => tous.filter(x => x.n === k).length;
+    const recu = (ad || m3);
+    const dates = [lignes.ad && lignes.ad.genere_le, lignes.m365 && lignes.m365.genere_le].filter(Boolean).sort();
+    const verdict = !recu ? { t: "Les premières données arrivent après la prochaine collecte.", c: "#555", bg: "#F3F3F7", i: "⏳" }
+      : n("haut") ? { t: n("haut") + " point(s) à corriger en priorité", c: "#C53030", bg: "#FDECEC", i: "⛔" }
+      : n("moyen") ? { t: "Rien de critique — " + n("moyen") + " point(s) à surveiller", c: "#B7791F", bg: "#FFF6E5", i: "⚠️" }
+      : { t: "Aucun point à corriger", c: "#2F855A", bg: "#EAF7EF", i: "✅" };
+    const compteur = (lbl, v, c) => hc('div', { style: { textAlign: "center", minWidth: 90 } },
+      hc('div', { style: { fontSize: 26, fontWeight: 800, color: v ? c : "#BBB", lineHeight: 1.1 } }, v),
+      hc('div', { style: { fontSize: 11, color: "#777" } }, lbl));
+    const adC = ad ? (ad.comptes || []).filter(x => !audTechAd(x)) : [];
+    const m3C = m3 ? (m3.comptes || []).filter(x => !audTechM365(x)) : [];
+    return hc('div', null,
+      hc('div', { style: { display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap", background: verdict.bg, borderRadius: 12, padding: "16px 20px", marginBottom: 18 } },
+        hc('span', { style: { fontSize: 30 } }, verdict.i),
+        hc('div', { style: { flex: "1 1 260px" } },
+          hc('div', { style: { fontSize: 17, fontWeight: 700, color: verdict.c } }, verdict.t),
+          dates.length > 0 && hc('div', { style: { fontSize: 12, color: "#777", marginTop: 3 } }, "Situation au " + audDateH(dates[0]) + " · actualisée chaque matin")),
+        recu && hc('div', { style: { display: "flex", gap: 8, background: "white", borderRadius: 10, padding: "8px 14px" } },
+          compteur("à corriger", n("haut"), "#C53030"), compteur("à surveiller", n("moyen"), "#B7791F"), compteur("conformes", n("ok"), "#2F855A"))),
+      blocDomaine("Active Directory", "🗂️", lignes.ad, cAd, [
+        ["comptes actifs", adC.filter(x => x.a && !x.i).length],
+        ["administrateurs", adC.filter(x => x.p && x.a).length],
+        ["comptes désactivés", adC.filter(x => !x.a).length],
+        ["ordinateurs", ad && ad.ordinateurs ? ad.ordinateurs.total : null]], "ad"),
+      blocDomaine("Microsoft 365", "☁️", lignes.m365, cM3, [
+        ["comptes", m3 ? m3C.filter(x => x.actif && !x.invite).length : null],
+        ["administrateurs", m3 ? m3C.filter(x => x.roles.length).length : null],
+        ["sans MFA", m3 ? m3C.filter(x => x.actif && !x.invite && x.licencie && x.mfa === false).length : null],
+        ["invités", m3 ? m3C.filter(x => x.invite).length : null]], "m365"),
+      hc('div', { style: { background: "white", border: "1px solid #E8E8F0", borderRadius: 12, padding: "14px 18px", display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" } },
+        hc('span', { style: { fontSize: 20 } }, "💾"),
+        hc('div', { style: { flex: 1, fontSize: 13, color: "#555" } }, hc('b', { style: { color: "#1a1a3e" } }, "Sauvegardes Veeam"), " — état détaillé des sauvegardes dans la page dédiée."),
+        btn("Ouvrir les Sauvegardes →", () => setPage(isAdmin ? "backups" : "sauvegardes-client"), false)));
+  };
 
   // ---------- Active Directory ----------
   const vueAd = () => {

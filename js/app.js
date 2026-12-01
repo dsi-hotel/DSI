@@ -5457,7 +5457,14 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   const [msLoading, setMsLoading] = useState(false);
   const [msErr, setMsErr] = useState("");
   const [msMsg, setMsMsg] = useState("");
-  const [msTab, setMsTab] = useState("alertes");
+  // Retour d'un lien de consentement Microsoft (supervision ou création de comptes) : on arrive directement sur l'onglet Établissements
+  const [msTab, setMsTab] = useState(() => {
+    try {
+      const q = new URLSearchParams(window.location.search);
+      if (q.get("admin_consent") || q.get("state") === "provisioning" || q.get("error_description")) return "tenants";
+    } catch (e) {}
+    return "alertes";
+  });
   const [msVoirResolues, setMsVoirResolues] = useState(false);
   const [msVoirInfo, setMsVoirInfo] = useState(true);
   const [msFiltre, setMsFiltre] = useState("");

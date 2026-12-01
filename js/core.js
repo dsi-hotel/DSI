@@ -442,9 +442,87 @@ const PAGE_URL_INITIALE = (() => {
   try { const q = new URLSearchParams(window.location.search); const p = q.get("page"); return p ? { page: p, id: q.get("id") || null } : null; }
   catch (e) { return null; }
 })();
+// ---------- Stockage « uploads » privé : liens signés ----------
+// La base garde l'adresse « publique » des fichiers (…/object/public/uploads/<chemin>) comme identifiant.
+// Le stockage étant privé, ces adresses ne s'ouvrent plus telles quelles : toutes les réponses de la base
+// passent par fetchAvecLiensSignes, qui remplace chaque adresse de fichier par un lien signé (valable
+// LIEN_SIGNE_DUREE secondes) pour les fichiers que le compte connecté a le droit de voir (règle Supabase
+// « uploads_select_references »). Dans l'autre sens, avant chaque écriture, les liens signés sont remis
+// sous leur forme publique : aucun lien temporaire n'est enregistré en base.
+// Tant que le stockage est encore public, un lien non signé (refus, erreur) reste l'adresse d'origine : rien ne casse.
+const LIEN_SIGNE_DUREE = 7 * 24 * 3600; // 7 jours (aussi la durée de vie des images insérées dans les mails envoyés)
+const STOCKAGE_PUBLIC = SUPABASE_URL + "/storage/v1/object/public/uploads/";
+const RE_URL_PUBLIQUE = /https:\/\/vkamubvlbezhpbunvdai\.supabase\.co\/storage\/v1\/object\/public\/uploads\/([^"'\s?#<>\\)]+)/g;
+const RE_URL_SIGNEE = /(https:\/\/vkamubvlbezhpbunvdai\.supabase\.co)?\/storage\/v1\/object\/sign\/uploads\/([^"'\s?#<>\\)]+)\?token=[A-Za-z0-9._-]+(?:&amp;|&)?(?:download=[^"'\s<>\\)&]*)?/g;
+const _liensSignes = new Map(); // chemin -> { url, exp (ms) }
+const _fetchNatif = window.fetch.bind(window);
+
+// Chemin d'un fichier dans le stockage à partir de son adresse (publique ou signée), sinon null.
+function cheminStockage(u) {
+  const s = String(u || "");
+  const m = s.match(/\/storage\/v1\/object\/(?:public|sign|authenticated)\/uploads\/([^?#]+)/);
+  if (!m) return null;
+  try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; }
+}
+// Lien signé -> adresse publique (forme enregistrée en base)
+function versAdressePublique(texte) {
+  return String(texte).replace(RE_URL_SIGNEE, (_, _base, chemin) => STOCKAGE_PUBLIC + chemin);
+}
+async function signerChemins(chemins, entetes) {
+  const maintenant = Date.now();
+  const aSigner = [...new Set(chemins)].filter(c => { const l = _liensSignes.get(c); return !l || l.exp - maintenant < 3600 * 1000; });
+  for (let i = 0; i < aSigner.length; i += 200) {
+    const lot = aSigner.slice(i, i + 200);
+    try {
+      const r = await _fetchNatif(SUPABASE_URL + "/storage/v1/object/sign/uploads", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", apikey: SUPABASE_KEY, Authorization: entetes.get("Authorization") || ("Bearer " + SUPABASE_KEY) },
+        body: JSON.stringify({ expiresIn: LIEN_SIGNE_DUREE, paths: lot.map(c => { try { return decodeURIComponent(c); } catch (e) { return c; } }) }),
+      });
+      if (!r.ok) continue;
+      const res = await r.json().catch(() => []);
+      (Array.isArray(res) ? res : []).forEach((x, k) => {
+        if (x && x.signedURL && !x.error) _liensSignes.set(lot[k], { url: SUPABASE_URL + "/storage/v1" + x.signedURL, exp: maintenant + LIEN_SIGNE_DUREE * 1000 });
+        else _liensSignes.set(lot[k], { url: null, exp: maintenant + 3600 * 1000 + 5 * 60 * 1000 }); // refus : pas de nouvel essai avant 5 min
+      });
+    } catch (e) { /* lien laissé tel quel */ }
+  }
+}
+async function fetchAvecLiensSignes(entree, init) {
+  const url = typeof entree === "string" ? entree : (entree && entree.url) || "";
+  if (url.indexOf("/rest/v1/") === -1) return _fetchNatif(entree, init);
+  // Écriture : jamais de lien temporaire en base
+  if (init && typeof init.body === "string" && init.body.indexOf("/object/sign/uploads/") !== -1) {
+    init = { ...init, body: versAdressePublique(init.body) };
+  }
+  const rep = await _fetchNatif(entree, init);
+  const type = rep.headers.get("content-type") || "";
+  if (!rep.ok || rep.status === 204 || !/json|text/.test(type)) return rep;
+  const texte = await rep.text();
+  if (texte.indexOf("/object/public/uploads/") === -1) {
+    return new Response(texte, { status: rep.status, statusText: rep.statusText, headers: rep.headers });
+  }
+  const entetes = new Headers((init && init.headers) || (entree && entree.headers) || {});
+  const chemins = [];
+  texte.replace(RE_URL_PUBLIQUE, (_, c) => { chemins.push(c); return _; });
+  await signerChemins(chemins, entetes);
+  const remplace = texte.replace(RE_URL_PUBLIQUE, (tout, c) => { const l = _liensSignes.get(c); return l && l.url ? l.url : tout; });
+  return new Response(remplace, { status: rep.status, statusText: rep.statusText, headers: rep.headers });
+}
+// Lien affichable pour une adresse de fichier (signée si possible) — pour les adresses qui ne viennent pas de la base
+async function lienFichier(u) {
+  const c = cheminStockage(u);
+  if (!c || String(u).indexOf("/object/sign/") !== -1) return u;
+  const { data } = await sb.auth.getSession();
+  const jeton = data && data.session && data.session.access_token;
+  await signerChemins([encodeURI(c)], new Headers(jeton ? { Authorization: "Bearer " + jeton } : {}));
+  const l = _liensSignes.get(encodeURI(c));
+  return l && l.url ? l.url : u;
+}
+
 const sb = APERCU_CLIENT
-  ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { storage: window.sessionStorage, storageKey: "dsi-apercu-client", detectSessionInUrl: false } })
-  : window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+  ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { storage: window.sessionStorage, storageKey: "dsi-apercu-client", detectSessionInUrl: false }, global: { fetch: fetchAvecLiensSignes } })
+  : window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { global: { fetch: fetchAvecLiensSignes } });
 const APERCU_DEMO_EMAIL = "demo.client@dsihotel.fr";
 // Onglet d'aperçu : connexion au compte de démonstration avec le jeton à usage unique
 // transmis dans l'URL (#th=…), puis effacement du jeton de la barre d'adresse.
@@ -549,7 +627,9 @@ async function uploadToStorage(file, pathPrefix) {
   const { error } = await sb.storage.from(STORAGE_BUCKET).upload(path, file);
   if (error) throw error;
   const { data } = sb.storage.from(STORAGE_BUCKET).getPublicUrl(path);
-  return data.publicUrl;
+  // Stockage privé : on renvoie un lien signé pour l'affichage immédiat (éditeur, aperçu).
+  // Il est remis sous sa forme publique avant tout enregistrement en base (fetchAvecLiensSignes).
+  return await lienFichier(data.publicUrl);
 }
 
 // Vidéo d'une procédure interne : renvoie { embed, lien } à partir de ce qui a été collé :

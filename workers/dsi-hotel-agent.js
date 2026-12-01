@@ -596,7 +596,11 @@ async function chargerImages(env, fichiers, msgs) {
   for (const f of candidats.slice(0, 8)) {
     if (images.length >= MAX_IMAGES) break;
     try {
-      const r = await fetch(f.file_url);
+      // Stockage « uploads » privé (déc. 2026) : lecture avec la clé service, plus par l'adresse publique.
+      const cleSb = env.SUPABASE_SERVICE_ROLE_KEY;
+      const r = await fetch(String(f.file_url).replace("/storage/v1/object/public/", "/storage/v1/object/authenticated/"), {
+        headers: { apikey: cleSb, ...(String(cleSb).startsWith("sb_") ? {} : { Authorization: `Bearer ${cleSb}` }) },
+      });
       if (!r.ok) continue;
       const type = String(r.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
       if (!["image/png", "image/jpeg", "image/gif", "image/webp"].includes(type)) continue;

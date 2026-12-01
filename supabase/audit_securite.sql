@@ -29,13 +29,15 @@ alter table public.audit_securite enable row level security;
 
 drop policy if exists audit_securite_admin on public.audit_securite;
 create policy audit_securite_admin on public.audit_securite for select to authenticated
-  using ((select public."current_role"()) = 'admin');
+  using ((select public."current_role"()) = 'admin' and coalesce((select auth.jwt() ->> 'aal'), '') = 'aal2');
 
 -- Superviseur : uniquement son établissement actif, et seulement si l'audit y est activé. Lecture seule.
 drop policy if exists audit_securite_superviseur on public.audit_securite;
 create policy audit_securite_superviseur on public.audit_securite for select to authenticated
   using (
     (select public."current_role"()) = 'supervisor'
+    -- (01/12/2026) double authentification exigée : la page contient comptes AD, comptes privilégiés et IP de connexion
+    and coalesce((select auth.jwt() ->> 'aal'), '') = 'aal2'
     and hotel_id = (select public.current_hotel_id())
     and exists (select 1 from public.hotels h where h.id = audit_securite.hotel_id and h.audit_securite)
   );

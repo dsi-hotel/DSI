@@ -410,7 +410,9 @@ function serveurDuScript(s, serveurs, roles) {
   // Plusieurs appareils du même nom dans NinjaOne : la fiche « machine virtuelle » vue par l'hyperviseur (aucun agent,
   // les scripts n'y tournent pas) et la fiche Windows avec l'agent NinjaOne. On prend l'appareil Windows avec agent,
   // en ligne de préférence, sinon le plus récent.
-  const memes = (serveurs || []).filter(x => x.hostname === cible);
+  // Nom Windows (systemName) ou, à défaut, nom affiché dans NinjaOne (ex. « VOCO-SRV-OPERA » pour WIN-JDJ43LET1HD)
+  let memes = (serveurs || []).filter(x => x.hostname === cible);
+  if (!memes.length) memes = (serveurs || []).filter(x => String(x.nom || "").trim().toUpperCase() === cible);
   const agents = memes.filter(x => /^WINDOWS_/.test(String(x.classe || "")));
   const choix = agents.length ? agents : memes;
   return choix.find(x => x.en_ligne) || choix.sort((a, b) => Number(b.id) - Number(a.id))[0] || null;

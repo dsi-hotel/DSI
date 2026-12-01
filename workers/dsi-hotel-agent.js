@@ -42,6 +42,7 @@
  *   POST /retour    { propositionId, statut }
  *   POST /auto-passage { ticketId? }   lance un passage automatique tout de suite (test)
  *   POST /m365/diagnostic { upn, hotelId | ticketId }   état d'un compte Microsoft 365 (LECTURE SEULE)
+ *   POST /audit/actualiser { hotelId, domaine: "ad" | "m365" }   page « Audit sécurité » du superviseur (LECTURE SEULE)
  *   POST /provisioning/fiche | /provisioning/preparer | /provisioning/valider | /provisioning/m365-fait
  *        création de comptes « Arrivée collaborateur » (AD via NinjaOne + Microsoft 365) — voir le module plus bas
  *   GET  /provisioning/secret (X-Job-Token)   mot de passe provisoire, lu une seule fois par le script de création
@@ -2601,6 +2602,274 @@ async function routeProvFiche(env, body) {
     propositionInitiale: reprise && !(fiche && fiche.proposition) ? provIdentiteReprise(provFormulaire(t)) : undefined } };
 }
 
+/* ===================== Audit sécurité (superviseur, LECTURE SEULE) =====================
+ * Page « Audit sécurité » de l'espace Superviseur (demande RSSI VOCO - Clichy, déc. 2026).
+ * Aucun accès direct n'est donné au client : Oscar collecte et range le résultat dans audit_securite,
+ * que le superviseur de l'hôtel lit seul (RLS). Activation par hôtel : hotels.audit_securite.
+ *   - AD   : script NinjaOne « DSI - AD Audit securite » (agent_scripts.cle = audit_ad) sur le DC, résultat par /callback ;
+ *   - M365 : app « DSI Hotel Lecture (Oscar) », requêtes GET uniquement (le $batch ne contient que des GET).
+ *     Règles de transfert des boîtes : permission d'application MailboxSettings.Read (facultative) sur cette app.
+ * Déclenchement : cron (une collecte par passage, entre 6 h et 12 h à Paris, une fois par jour) et
+ *   POST /audit/actualiser { hotelId, domaine: "ad" | "m365" } (admin).
+ * ======================================================================================= */
+const AUDIT_TAILLE_MAX_AD = 400000;   // le résultat AD dépasse la limite générale de /callback (60 000)
+const AUDIT_PAYS_OK = ["FR"];
+const AUDIT_CODES_ETAPES = [0, 50074, 50076, 50140, 50125, 50072, 50158, 50199, 81010, 81012, 16000, 16001];
+
+async function auditMaj(env, hotelId, domaine, champs) {
+  await sbJson(env, "audit_securite?on_conflict=hotel_id,domaine", {
+    method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+    body: JSON.stringify({ hotel_id: hotelId, domaine, ...champs }),
+  });
+}
+async function auditHotel(env, hotelId) {
+  if (!uuidValide(hotelId)) return null;
+  const r = await sbJson(env, `hotels?id=eq.${hotelId}&select=id,name,ninjaone_nom,audit_securite`);
+  return (r && r[0]) || null;
+}
+
+// ---- Active Directory : lancement du script (le retour arrive sur /callback) ----
+async function auditAdLancer(env, hotel) {
+  await auditMaj(env, hotel.id, "ad", { statut: "en_cours", demande_le: new Date().toISOString(), erreur: null });
+  try {
+    const c = await provDc(env, hotel);
+    if (!c.dc) throw new Error(c.erreur || "contrôleur de domaine introuvable");
+    const s = await provScript(env, "audit_ad");
+    const jeton = await provLancer(env, c.org.id, c.dc, s, {}, null);
+    await auditMaj(env, hotel.id, "ad", { jeton, serveur: c.dc.hostname });
+    return { ok: true, statut: "en_cours", serveur: c.dc.hostname };
+  } catch (e) {
+    const m = String((e && e.message) || e).slice(0, 400);
+    await auditMaj(env, hotel.id, "ad", { statut: "erreur", erreur: m, jeton: null });
+    return { ok: false, erreur: m };
+  }
+}
+async function auditAdRetour(env, ligne) {
+  const rows = await sbJson(env, `audit_securite?jeton=eq.${String(ligne.jeton).replace(/[^A-Za-z0-9]/g, "")}&domaine=eq.ad&select=hotel_id`);
+  if (!rows || !rows[0]) return; // collecte remplacée par une plus récente
+  const r = ligne.resultat || {};
+  if (!r.ok) { await auditMaj(env, rows[0].hotel_id, "ad", { statut: "erreur", erreur: "Script AD : " + String(r.erreur || "échec").slice(0, 400), jeton: null }); return; }
+  const donnees = { ...r }; delete donnees.jeton; delete donnees.ok;
+  await auditMaj(env, rows[0].hotel_id, "ad", { statut: "ok", donnees, erreur: null, jeton: null, genere_le: new Date().toISOString(), serveur: r.serveur || null });
+}
+
+// ---- Microsoft 365 ----
+async function graphToutesPages(env, tenantId, chemin, maxPages) {
+  let res = await graphLecture(env, tenantId, chemin);
+  if (!res.ok) return res;
+  const valeurs = (res.data.value || []).slice();
+  let suite = res.data["@odata.nextLink"], n = 1;
+  while (suite && n < (maxPages || 3)) {
+    const r = await graphLecture(env, tenantId, String(suite).replace(GRAPH_LECTURE, ""));
+    if (!r.ok) break;
+    valeurs.push(...(r.data.value || []));
+    suite = r.data["@odata.nextLink"]; n++;
+  }
+  return { ok: true, data: { value: valeurs }, incomplet: !!suite };
+}
+// Lot Graph ($batch) : uniquement des requêtes GET, 20 par lot
+async function graphLotGet(env, tenantId, chemins) {
+  const token = await jetonLectureM365(env, tenantId);
+  const sorties = {};
+  for (let i = 0; i < chemins.length; i += 20) {
+    const requests = chemins.slice(i, i + 20).map((url, k) => ({ id: String(i + k), method: "GET", url }));
+    const r = await fetch(GRAPH_LECTURE + "/$batch", { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ requests }) });
+    const d = await r.json().catch(() => null);
+    if (!r.ok || !d) throw new Error("lot Graph refusé (" + r.status + ")");
+    (d.responses || []).forEach(x => { sorties[x.id] = x; });
+  }
+  return chemins.map((_, i) => sorties[String(i)] || { status: 0 });
+}
+function familleAppli(nom) {
+  const n = String(nom || "");
+  if (/teams|skype/i.test(n)) return "Teams";
+  if (/exchange|outlook|owa|mail/i.test(n)) return "Messagerie (Exchange / Outlook)";
+  if (/sharepoint|onedrive/i.test(n)) return "SharePoint / OneDrive";
+  if (/office|word|excel|powerpoint|microsoft 365|m365/i.test(n)) return "Office";
+  if (/azure portal|admin|entra|intune|graph explorer|powershell/i.test(n)) return "Administration";
+  return "Autres";
+}
+function lieuConnexion(s) { const l = s.location || {}; return { ville: l.city || null, pays: l.countryOrRegion || null }; }
+
+async function auditM365Collecter(env, hotel) {
+  const tenant = await tenantDeLHotel(env, hotel.id);
+  if (!tenant) throw new Error("aucun tenant Microsoft 365 actif rattaché à cet établissement");
+  if (!env.M365_LECTURE_CLIENT_ID || !env.M365_LECTURE_SECRET) throw new Error("M365_LECTURE_CLIENT_ID / M365_LECTURE_SECRET non configurés sur le Worker");
+  const tid = tenant.tenant_id;
+  const avert = [];
+  const domaines = await domainesTenant(env, tid);
+  const nomsDomaines = new Set(domaines.map(d => d.id));
+  const depuis7 = new Date(Date.now() - 7 * 86400000).toISOString().replace(/\.\d+Z$/, "Z");
+  const depuis30 = new Date(Date.now() - 30 * 86400000).toISOString().replace(/\.\d+Z$/, "Z");
+
+  // Comptes (signInActivity : Entra ID P1 ; sinon relecture sans)
+  const sel = "id,displayName,userPrincipalName,accountEnabled,userType,createdDateTime,lastPasswordChangeDateTime,onPremisesSyncEnabled,assignedLicenses";
+  let us = await graphToutesPages(env, tid, `/users?$top=999&$select=${sel},signInActivity`, 3);
+  if (!us.ok) { us = await graphToutesPages(env, tid, `/users?$top=999&$select=${sel}`, 3); avert.push("Dernières connexions indisponibles (licence Entra ID P1 requise)."); }
+  if (!us.ok) throw new Error("lecture des comptes : " + us.erreur);
+  const [roles, inscr, defauts, ac, cx, au] = await Promise.all([
+    graphLecture(env, tid, "/directoryRoles?$expand=members"),
+    graphToutesPages(env, tid, "/reports/authenticationMethods/userRegistrationDetails?$top=999", 2),
+    graphLecture(env, tid, "/policies/identitySecurityDefaultsEnforcementPolicy"),
+    graphLecture(env, tid, "/identity/conditionalAccess/policies"),
+    graphToutesPages(env, tid, `/auditLogs/signIns?$top=999&$filter=${encodeURIComponent("createdDateTime ge " + depuis7)}`, 3),
+    graphToutesPages(env, tid, `/auditLogs/directoryAudits?$top=999&$filter=${encodeURIComponent("activityDateTime ge " + depuis30)}`, 2),
+  ]);
+
+  // Rôles d'administration
+  const rolesParUser = {};
+  const rolesAdmin = roles.ok ? (roles.data.value || []).map(r => {
+    const membres = (r.members || []).map(m => ({ nom: m.displayName || null, upn: m.userPrincipalName || m.appId || null, type: String(m["@odata.type"] || "").replace("#microsoft.graph.", "") }));
+    membres.forEach(m => { if (m.upn) (rolesParUser[m.upn.toLowerCase()] = rolesParUser[m.upn.toLowerCase()] || []).push(r.displayName); });
+    return { role: r.displayName, membres };
+  }).filter(r => r.membres.length).sort((a, b) => (/global/i.test(b.role) - /global/i.test(a.role)) || a.role.localeCompare(b.role)) : null;
+  if (!roles.ok) avert.push("Rôles d'administration illisibles : " + roles.erreur);
+
+  // MFA (inscription aux méthodes)
+  const mfa = {};
+  if (inscr.ok) (inscr.data.value || []).forEach(x => { mfa[String(x.userPrincipalName || "").toLowerCase()] = { inscrit: !!x.isMfaRegistered, methodes: x.methodsRegistered || [] }; });
+  else avert.push("Inscription MFA illisible : " + inscr.erreur);
+
+  const ilYa90 = Date.now() - 90 * 86400000;
+  const avecActivite = (us.data.value || []).some(x => x.signInActivity);
+  const comptes = (us.data.value || []).map(u => {
+    const upn = String(u.userPrincipalName || "").toLowerCase();
+    const sia = u.signInActivity || {};
+    const der = sia.lastSuccessfulSignInDateTime || sia.lastSignInDateTime || null;
+    const m = mfa[upn];
+    return {
+      nom: u.displayName, upn: u.userPrincipalName, actif: !!u.accountEnabled, invite: u.userType === "Guest",
+      licencie: (u.assignedLicenses || []).length > 0, synchro: !!u.onPremisesSyncEnabled,
+      cree: u.createdDateTime ? u.createdDateTime.slice(0, 10) : null,
+      mdp: u.lastPasswordChangeDateTime ? u.lastPasswordChangeDateTime.slice(0, 10) : null,
+      derniereConnexion: der ? der.slice(0, 10) : null,
+      inactif90: !!(u.accountEnabled && avecActivite && (!der || new Date(der).getTime() < ilYa90)),
+      mfa: m ? m.inscrit : null, methodes: m ? m.methodes : [],
+      roles: rolesParUser[upn] || [], _id: u.id,
+    };
+  }).sort((a, b) => (b.roles.length > 0) - (a.roles.length > 0) || (b.actif - a.actif) || String(a.nom).localeCompare(String(b.nom), "fr"));
+
+  // Connexions des 7 derniers jours
+  let connexions = null;
+  if (cx.ok) {
+    const l = cx.data.value || [];
+    const parFamille = {}, parPays = {}, evenements = [];
+    let echecs = 0;
+    for (const s of l) {
+      const code = s.status ? s.status.errorCode : 0;
+      const fam = familleAppli(s.appDisplayName || s.resourceDisplayName);
+      const lieu = lieuConnexion(s);
+      const echec = !AUDIT_CODES_ETAPES.includes(code);
+      const f = parFamille[fam] = parFamille[fam] || { reussies: 0, echecs: 0 };
+      if (echec) { f.echecs++; echecs++; } else if (code === 0) f.reussies++;
+      if (lieu.pays) parPays[lieu.pays] = (parPays[lieu.pays] || 0) + 1;
+      const etranger = lieu.pays && !AUDIT_PAYS_OK.includes(lieu.pays);
+      if ((echec || etranger) && evenements.length < 200) evenements.push({
+        le: s.createdDateTime, compte: s.userPrincipalName, application: s.appDisplayName || null, famille: fam,
+        code, resultat: code === 0 ? "réussie" : (CODES_CONNEXION[code] || (s.status && s.status.failureReason) || "échec"),
+        ip: s.ipAddress || null, ville: lieu.ville, pays: lieu.pays, etranger: !!etranger, echec,
+      });
+    }
+    connexions = { total: l.length, echecs, incomplet: !!cx.incomplet, parFamille, parPays, evenements };
+  } else avert.push("Journal des connexions indisponible" + (cx.status === 403 ? " (licence Entra ID P1 requise)" : " : " + cx.erreur) + ".");
+
+  // Journal d'audit Entra (30 jours) : actions sensibles
+  let audit = null;
+  if (au.ok) {
+    const RE_SENSIBLE = /role|password|user|group|consent|application|service principal|policy|conditional|domain|federation|authentication method|mfa|security info/i;
+    const lignes = (au.data.value || []).filter(a => RE_SENSIBLE.test(a.activityDisplayName || "") || RE_SENSIBLE.test(a.category || ""));
+    const parActivite = {};
+    lignes.forEach(a => { parActivite[a.activityDisplayName] = (parActivite[a.activityDisplayName] || 0) + 1; });
+    audit = {
+      total: (au.data.value || []).length, incomplet: !!au.incomplet, parActivite,
+      evenements: lignes.slice(0, 250).map(a => ({
+        le: a.activityDateTime, action: a.activityDisplayName, categorie: a.category, resultat: a.result,
+        par: (a.initiatedBy && ((a.initiatedBy.user && (a.initiatedBy.user.userPrincipalName || a.initiatedBy.user.displayName)) || (a.initiatedBy.app && a.initiatedBy.app.displayName))) || null,
+        cible: (a.targetResources || []).map(t => t.userPrincipalName || t.displayName).filter(Boolean).slice(0, 3).join(", ") || null,
+      })),
+    };
+  } else avert.push("Journal d'audit indisponible : " + au.erreur + ".");
+
+  // Règles de transfert des boîtes (MailboxSettings.Read) — comptes actifs licenciés, 200 au plus
+  let transferts = null;
+  const boites = comptes.filter(c => c.actif && c.licencie && !c.invite).slice(0, 200);
+  if (boites.length) {
+    try {
+      const reps = await graphLotGet(env, tid, boites.map(c => `/users/${c._id}/mailFolders/inbox/messageRules`));
+      if (reps.every(r => r.status === 403 || r.status === 401)) transferts = { indisponible: "permission MailboxSettings.Read à ajouter à l'app « DSI Hotel Lecture (Oscar) » (puis refaire le consentement du tenant)" };
+      else {
+        const regles = [];
+        reps.forEach((r, i) => {
+          if (r.status !== 200 || !r.body) return;
+          (r.body.value || []).forEach(rg => {
+            const a = rg.actions || {};
+            const dest = [].concat(a.forwardTo || [], a.forwardAsAttachmentTo || [], a.redirectTo || []).map(x => String((x.emailAddress && x.emailAddress.address) || "").toLowerCase()).filter(Boolean);
+            if (!dest.length) return;
+            regles.push({ boite: boites[i].upn, regle: rg.displayName || "(sans nom)", active: !!rg.isEnabled, destinataires: dest, externe: dest.some(d => !nomsDomaines.has(d.split("@")[1])) });
+          });
+        });
+        transferts = { boitesLues: reps.filter(r => r.status === 200).length, regles };
+      }
+    } catch (e) { transferts = { indisponible: String((e && e.message) || e).slice(0, 200) }; }
+  }
+
+  comptes.forEach(c => { delete c._id; });
+  const actifs = comptes.filter(c => c.actif && !c.invite);
+  return {
+    tenant: tenant.nom, entraP1: tenant.entra_p1, domaines: [...nomsDomaines],
+    securiteParDefaut: defauts.ok ? !!defauts.data.isEnabled : null,
+    accesConditionnel: ac.ok ? (ac.data.value || []).map(p => ({ nom: p.displayName, etat: p.state })) : null,
+    totaux: {
+      comptes: actifs.length, invites: comptes.filter(c => c.invite).length, desactives: comptes.filter(c => !c.actif).length,
+      admins: comptes.filter(c => c.roles.length).length, sansMfa: actifs.filter(c => c.mfa === false).length,
+      inactifs90: comptes.filter(c => c.inactif90).length,
+    },
+    rolesAdmin, comptes, connexions, audit, transferts, avertissements: avert,
+  };
+}
+async function auditM365(env, hotel) {
+  await auditMaj(env, hotel.id, "m365", { statut: "en_cours", demande_le: new Date().toISOString(), erreur: null });
+  try {
+    const donnees = await auditM365Collecter(env, hotel);
+    await auditMaj(env, hotel.id, "m365", { statut: "ok", donnees, erreur: null, genere_le: new Date().toISOString() });
+    return { ok: true, statut: "ok" };
+  } catch (e) {
+    const m = String((e && e.message) || e).slice(0, 400);
+    await auditMaj(env, hotel.id, "m365", { statut: "erreur", erreur: m });
+    return { ok: false, erreur: m };
+  }
+}
+
+// Cron : une collecte par passage, une fois par jour à partir de 6 h (Paris). Renvoie true si une collecte a été faite.
+async function auditCronTick(env, maintenant) {
+  const h = heureParis(maintenant);
+  if (h < 6 || h >= 12) return false;
+  const seuil = debutJourParis(maintenant).getTime() + 6 * 3600000;
+  const hotels = await sbJson(env, "hotels?audit_securite=eq.true&select=id,name,ninjaone_nom").catch(() => []);
+  if (!hotels || !hotels.length) return false;
+  const lignes = await sbJson(env, `audit_securite?hotel_id=in.(${hotels.map(x => x.id).join(",")})&select=hotel_id,domaine,demande_le`).catch(() => []);
+  for (const hotel of hotels) {
+    for (const domaine of ["m365", "ad"]) {
+      const l = (lignes || []).find(x => x.hotel_id === hotel.id && x.domaine === domaine);
+      if (l && l.demande_le && new Date(l.demande_le).getTime() >= seuil) continue;
+      const r = domaine === "ad" ? await auditAdLancer(env, hotel) : await auditM365(env, hotel);
+      console.log(`Audit sécurité ${domaine} — ${hotel.name} : ${r.ok ? "ok" : r.erreur}`);
+      return true;
+    }
+  }
+  return false;
+}
+
+async function routeAuditActualiser(env, body) {
+  const hotel = await auditHotel(env, body.hotelId);
+  if (!hotel) return { status: 404, body: { error: "Établissement introuvable" } };
+  if (!hotel.audit_securite) return { status: 400, body: { error: "L'audit sécurité n'est pas activé pour cet établissement (hotels.audit_securite)." } };
+  const domaine = body.domaine === "ad" ? "ad" : body.domaine === "m365" ? "m365" : null;
+  if (!domaine) return { status: 400, body: { error: "domaine : « ad » ou « m365 »" } };
+  const r = domaine === "ad" ? await auditAdLancer(env, hotel) : await auditM365(env, hotel);
+  return { status: r.ok ? 200 : 502, body: r.ok ? r : { error: r.erreur } };
+}
+
 /* ============================ Routes (mode assisté) ============================ */
 
 async function routeProposer(env, body, auth) {
@@ -2700,6 +2969,7 @@ const ROUTES = {
   "/provisioning/valider": (env, body, auth) => provValider(env, body, auth),
   "/provisioning/m365-fait": (env, body) => provM365Fait(env, body),
   "/m365/diagnostic": (env, body) => routeM365Diagnostic(env, body),
+  "/audit/actualiser": (env, body) => routeAuditActualiser(env, body),
   "/rapport-quotidien": async (env) => ({ status: 200, body: await envoyerRapportQuotidien(env, new Date()) }),
   "/auto-passage": async (env, body) => {
     if (body.ticketId && !uuidValide(body.ticketId)) return { status: 400, body: { error: "ticketId invalide" } };
@@ -2726,13 +2996,20 @@ export default {
       if (request.method === "POST" && url.pathname === "/callback") {
         const jeton = String(request.headers.get("X-Job-Token") || "").replace(/[^A-Za-z0-9]/g, "");
         const brut = await request.text();
-        if (!jeton || jeton.length < 8 || brut.length > 60000) return new Response("refusé", { status: 400 });
+        if (!jeton || jeton.length < 8) return new Response("refusé", { status: 400 });
+        if (brut.length > 60000) {
+          // Seul le script d'audit AD (page Audit sécurité) peut renvoyer un résultat plus gros
+          const att = brut.length <= AUDIT_TAILLE_MAX_AD ? await sbJson(env, `agent_resultats?jeton=eq.${jeton}&resultat=is.null&cle=eq.audit_ad&select=jeton`).catch(() => null) : null;
+          if (!att || !att.length) return new Response("refusé", { status: 400 });
+        }
         let resultat; try { resultat = JSON.parse(brut); } catch (_) { return new Response("JSON invalide", { status: 400 }); }
         const maj = await sbJson(env, `agent_resultats?jeton=eq.${jeton}&resultat=is.null`, {
           method: "PATCH", headers: { Prefer: "return=representation" },
           body: JSON.stringify({ resultat, recu_le: new Date().toISOString() }),
         });
         if (!maj || !maj.length) return new Response("inconnu", { status: 404 });
+        // Audit sécurité AD : rangé dans audit_securite (aucun ticket)
+        if (ctx && maj[0].cle === "audit_ad") { ctx.waitUntil(auditAdRetour(env, maj[0]).catch(e => console.log("Audit AD : " + ((e && e.message) || e)))); return new Response("ok", { status: 200 }); }
         // Étape suivante tout de suite, sans attendre le cron (après la réponse au script)
         if (ctx && String(maj[0].cle || "").startsWith("prov_")) { ctx.waitUntil(provRetour(env, maj[0]).catch(e => console.log("Oscar provisioning : " + ((e && e.message) || e)))); return new Response("ok", { status: 200 }); }
         if (ctx && maj[0].ticket_id) ctx.waitUntil(reprendreApresCallback(env, maj[0].ticket_id).catch(e => console.log("Reprise après callback : " + ((e && e.message) || e))));
@@ -2769,6 +3046,10 @@ export default {
       if (heureParis(maintenant) === 18) ctx.waitUntil(envoyerRapportQuotidien(env, maintenant).catch(e => console.log("Rapport quotidien : " + ((e && e.message) || e))));
       return;
     }
+    // Audit sécurité (une collecte par jour et par hôtel, à partir de 6 h) : ce passage-là ne fait que l'audit
+    // (limite de sous-requêtes du plan gratuit) ; le passage suivant de l'agent a lieu 2 min plus tard.
+    const faitAudit = await auditCronTick(env, new Date(event.scheduledTime || Date.now())).catch(e => { console.log("Audit sécurité : " + ((e && e.message) || e)); return false; });
+    if (faitAudit) return;
     ctx.waitUntil(sb(env, `provisioning_secrets?cree_le=lt.${encodeURIComponent(new Date(Date.now() - 3600000).toISOString())}`, { method: "DELETE" }).catch(() => {}));
     ctx.waitUntil(passageAuto(env, null));
   },

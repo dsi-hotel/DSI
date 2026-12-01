@@ -703,7 +703,11 @@ function App() {
             }),
           });
           const rvData = await rv.json().catch(() => ({}));
-          if (rvData && rvData.lien) {
+          // Depuis le 01/12/2026, le Worker envoie lui-même le mail au validateur et ne renvoie plus le lien.
+          if (rvData && rvData.envoye) {
+            validationEnvoyee = true;
+          } else if (rvData && rvData.lien) {
+            // Ancienne version du Worker (le lien était renvoyé et le mail envoyé par le portail)
             const htmlValid =
               `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:560px;margin:auto;color:#333">` +
               `<div style="background:#1a1a3e;color:#fff;padding:16px 20px;border-radius:10px 10px 0 0"><b>${nomHotel}</b> — Demande à valider</div>` +

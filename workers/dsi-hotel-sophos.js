@@ -374,17 +374,49 @@ async function synchroniserTenant(env, comptes) {
         maj_le: debut,
       };
     });
-    if (lignesPostes.length) {
-      await sbJson(env, "sophos_postes?on_conflict=tenant_id,sophos_id", {
-        method: "POST",
-        headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-        body: JSON.stringify(lignesPostes),
-      });
+    // N'écrit que les postes nouveaux ou modifiés (incident du 02/12/2026 : ~240 postes
+    // réécrits à chaque passage = 1,3 million de mises à jour, charge inutile sur la base).
+    // Si la lecture de l'existant échoue, on revient à l'ancienne méthode (tout réécrire).
+    let existants = null;
+    try {
+      existants = await sbJson(env, `sophos_postes?select=${COLONNES_POSTE_COMPAREES}&tenant_id=eq.${T}&limit=10000`);
+    } catch (e) {
+      console.log("Sophos : lecture des postes existants impossible, réécriture complète : " + ((e && e.message) || e));
     }
-    if (postes.complet) {
-      await sbJson(env, `sophos_postes?tenant_id=eq.${T}&maj_le=lt.${encodeURIComponent(debut)}`, {
-        method: "DELETE", headers: { Prefer: "return=minimal" },
-      });
+    if (Array.isArray(existants)) {
+      const parId = new Map(existants.map(x => [String(x.sophos_id), x]));
+      const aEcrire = lignesPostes.filter(l => posteModifie(parId.get(l.sophos_id), l));
+      if (aEcrire.length) {
+        await sbJson(env, "sophos_postes?on_conflict=tenant_id,sophos_id", {
+          method: "POST",
+          headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+          body: JSON.stringify(aEcrire),
+        });
+      }
+      if (postes.complet) {
+        // Postes disparus de Sophos Central : supprimés par identifiant (maj_le ne sert plus de marqueur).
+        const vus = new Set(lignesPostes.map(l => l.sophos_id));
+        const disparus = existants.map(x => String(x.sophos_id)).filter(id => !vus.has(id));
+        for (let i = 0; i < disparus.length; i += 100) {
+          const lot = disparus.slice(i, i + 100).map(x => '"' + x.replace(/"/g, "") + '"').join(",");
+          await sbJson(env, `sophos_postes?tenant_id=eq.${T}&sophos_id=in.(${encodeURIComponent(lot)})`, {
+            method: "DELETE", headers: { Prefer: "return=minimal" },
+          });
+        }
+      }
+    } else {
+      if (lignesPostes.length) {
+        await sbJson(env, "sophos_postes?on_conflict=tenant_id,sophos_id", {
+          method: "POST",
+          headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+          body: JSON.stringify(lignesPostes),
+        });
+      }
+      if (postes.complet) {
+        await sbJson(env, `sophos_postes?tenant_id=eq.${T}&maj_le=lt.${encodeURIComponent(debut)}`, {
+          method: "DELETE", headers: { Prefer: "return=minimal" },
+        });
+      }
     }
 
     // --- Alertes : suivent le PC concerné, sinon l'hôtel principal ---
@@ -997,6 +1029,30 @@ async function recapLicences(env) {
 /* ================================= Lots ================================= */
 
 const COLONNES_COMPTE = "id,hotel_id,client_id,client_secret_chiffre,tenant_id,api_host,actif,dernier_controle,regles,principal";
+
+// Colonnes d'un poste comparées avant écriture (maj_le exclue : elle change à chaque passage).
+const CHAMPS_POSTE_COMPARES = ["hotel_id", "affectation", "hostname", "type", "os", "health", "threats_status",
+  "services_status", "tamper_protection", "groupe", "dernier_utilisateur", "ips"];
+const COLONNES_POSTE_COMPAREES = "sophos_id,last_seen_at," + CHAMPS_POSTE_COMPARES.join(",");
+// « Vu pour la dernière fois » n'est réécrit que s'il a avancé de plus d'1 h : un poste allumé
+// change de lastSeenAt toutes les quelques minutes, alors que le seuil « muet » est de plusieurs jours.
+const ECART_VU_MS = 3600 * 1000;
+
+function valeurComparable(v) {
+  return v === undefined || v === null || v === "" ? null : String(v);
+}
+
+// Vrai si le poste est nouveau ou si une information utile a changé.
+function posteModifie(ancien, nouveau) {
+  if (!ancien) return true;
+  for (const c of CHAMPS_POSTE_COMPARES) {
+    if (valeurComparable(ancien[c]) !== valeurComparable(nouveau[c])) return true;
+  }
+  const a = ancien.last_seen_at ? new Date(ancien.last_seen_at).getTime() : null;
+  const n = nouveau.last_seen_at ? new Date(nouveau.last_seen_at).getTime() : null;
+  if (a === null || n === null) return a !== n;
+  return Math.abs(n - a) > ECART_VU_MS;
+}
 
 async function traiterLot(env) {
   const n = nombre(env.HOTELS_PAR_PASSAGE, 3);

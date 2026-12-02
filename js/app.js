@@ -831,6 +831,10 @@ function App() {
   const TICKET_COLS_TYPE = TICKET_COLS_BASE + ",type_ticket";
   // classement_auto : motif du classement automatique (script classement_tickets.sql)
   const TICKET_COLS = TICKET_COLS_TYPE + ",classement_auto,hotel_auto";
+  // État « Nouveau / Nouvelle réponse » tenu à jour en base par un trigger (script tickets_etat_messages.sql).
+  // Évite de relire tous les messages à chaque chargement de la liste (incident du 02/12/2026).
+  // Sans ce script, repli automatique sur TICKET_COLS et sur l'ancien calcul.
+  const TICKET_COLS_ETAT = TICKET_COLS + ",msg_admin_existe,msg_dernier_role,msg_dernier_at";
   const [replyText, setReplyText] = useState("");
   const [replyHtml, setReplyHtml] = useState(""); // contenu riche (HTML) de la réponse admin — images inline au curseur
   const [replyBusy, setReplyBusy] = useState(false);
@@ -2271,8 +2275,30 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   };
 
   // ---------- TICKETS : CHARGEMENT ----------
+  // Un seul chargement à la fois : une demande reçue pendant un chargement est
+  // regroupée en UN rechargement, lancé à la fin (évite l'empilement du 02/12/2026).
+  const ticketsChargeEnCoursRef = useRef(false);
+  const ticketsARefaireRef = useRef(false);
+  const loadTicketsRef = useRef(null);
+  const ticketsRechargeTimerRef = useRef(null);
+  // Colonne absente (script SQL pas encore passé) : seul cas où l'on réessaie avec moins de colonnes.
+  // Un délai dépassé ou une base saturée ne déclenche PLUS de nouvelles tentatives.
+  const estColonneManquante = (e) => !!e && (e.code === "42703" || e.code === "PGRST204" || /column .* does not exist|schema cache/i.test(String(e.message || "")));
+  // Rechargement différé et regroupé, pour les alertes temps réel : 10 nouveaux messages
+  // en quelques secondes = 1 seul rechargement, pas 10.
+  const planifierRechargementTickets = (delaiMs = 5000) => {
+    if (ticketsRechargeTimerRef.current) return;
+    ticketsRechargeTimerRef.current = setTimeout(() => {
+      ticketsRechargeTimerRef.current = null;
+      if (loadTicketsRef.current) loadTicketsRef.current();
+    }, delaiMs);
+  };
+  useEffect(() => () => { if (ticketsRechargeTimerRef.current) clearTimeout(ticketsRechargeTimerRef.current); }, []);
+
   const loadTickets = () => {
     if (!profile) return;
+    if (ticketsChargeEnCoursRef.current) { ticketsARefaireRef.current = true; return; }
+    ticketsChargeEnCoursRef.current = true;
     setTicketsLoading(true);
     const limiteRecente = (isAdmin && !ticketsHistoriqueRef.current) ? new Date(Date.now() - JOURS_TICKETS_RECENTS * 86400000).toISOString() : null;
     // Récupère TOUS les tickets par pages de 1000 (PostgREST plafonne chaque
@@ -2294,26 +2320,41 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
       return { data: rows };
     };
     (async () => {
-      let { data, error } = await fetchAll(TICKET_COLS);
-      if (error) ({ data, error } = await fetchAll(TICKET_COLS_TYPE));
-      if (error) ({ data, error } = await fetchAll(TICKET_COLS_BASE));
-      if (error) {
-        // Repli de sécurité : si la liste de colonnes explicite échoue (colonne
-        // absente, etc.), on recharge avec select(*) pour ne jamais afficher 0 ticket.
-        const r2 = await fetchAll("*");
-        if (!r2.error && r2.data) { setTickets(r2.data); computeTicketStates(r2.data); }
+      try {
+        // Replis successifs UNIQUEMENT si une colonne manque (script SQL pas encore passé).
+        // Avant le 02/12/2026, toute erreur (y compris un délai dépassé) relançait jusqu'à
+        // 4 chargements complets, ce qui achevait une base déjà saturée.
+        let { data, error } = await fetchAll(TICKET_COLS_ETAT);
+        if (estColonneManquante(error)) ({ data, error } = await fetchAll(TICKET_COLS));
+        if (estColonneManquante(error)) ({ data, error } = await fetchAll(TICKET_COLS_TYPE));
+        if (estColonneManquante(error)) ({ data, error } = await fetchAll(TICKET_COLS_BASE));
+        if (estColonneManquante(error)) {
+          // Repli de sécurité : liste de colonnes explicite refusée, on recharge avec select(*)
+          // pour ne jamais afficher 0 ticket.
+          ({ data, error } = await fetchAll("*"));
+        }
+        if (error) {
+          // Erreur réelle (base lente, réseau…) : on garde la liste déjà affichée.
+          console.warn("Chargement des tickets impossible :", error.message || error);
+          return;
+        }
+        if (data) {
+          setTickets(data);
+          // Calcule l'état de chaque ticket (Nouveau / Nouvelle réponse) d'après le dernier message
+          await computeTicketStates(data);
+        }
+        loadValidations();
+      } finally {
         setTicketsLoading(false);
-        return;
+        ticketsChargeEnCoursRef.current = false;
+        if (ticketsARefaireRef.current) {
+          ticketsARefaireRef.current = false;
+          planifierRechargementTickets(2000);
+        }
       }
-      if (data) {
-        setTickets(data);
-        // Calcule l'état de chaque ticket (Nouveau / Nouvelle réponse) d'après le dernier message
-        computeTicketStates(data);
-      }
-      setTicketsLoading(false);
-      loadValidations();
     })();
   };
+  loadTicketsRef.current = loadTickets;
 
   // ---------- ALERTES MICROSOFT DEFENDER : rattachement automatique à l'hôtel ----------
   // 1) ID de tenant (GUID) présent dans le mail -> table m365_tenants (Sécurité Microsoft)
@@ -2573,6 +2614,22 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
     if (ids.length === 0) { setTicketState({}); return; }
     const createdMap = {};
     (ticketList || []).forEach(t => { createdMap[t.id] = t.created_at; });
+    // Méthode rapide : l'état est déjà sur chaque ticket (colonnes tenues à jour par le
+    // trigger du script tickets_etat_messages.sql). Aucune requête supplémentaire.
+    if (ticketList.length && Object.prototype.hasOwnProperty.call(ticketList[0], "msg_dernier_role")) {
+      const map = {};
+      ticketList.forEach(t => {
+        let kind = null;
+        if (!t.msg_admin_existe) kind = "new";
+        else if (t.msg_dernier_role === "client") kind = "reply";
+        let since = t.created_at || null;
+        if (t.msg_dernier_role === "client" && t.msg_dernier_at) since = t.msg_dernier_at;
+        map[t.id] = { kind, since };
+      });
+      setTicketState(map);
+      return;
+    }
+    // Ancienne méthode (script SQL pas encore passé) : relit les messages.
     // Récupère les messages par lots d'IDs : un seul .in() avec des milliers
     // d'IDs produit une URL trop longue (erreur 414 URI Too Long).
     const CHUNK = 200;
@@ -3794,7 +3851,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
         { event: "INSERT", schema: "public", table: "tickets" },
         (payload) => {
           jouerSonAlerte();
-          if (page === "tickets-admin") loadTickets();
+          if (page === "tickets-admin") planifierRechargementTickets(); // regroupé, voir planifierRechargementTickets
           const t = payload && payload.new;
           if (t && t.id) {
             toastTicketsRecentsRef.current[t.id] = Date.now();
@@ -3824,7 +3881,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
             const cree = toastTicketsRecentsRef.current[m.ticket_id];
             if (cree && Date.now() - cree < 60000) return;
             jouerSonAlerte();
-            if (page === "tickets-admin") loadTickets();
+            if (page === "tickets-admin") planifierRechargementTickets(); // regroupé, voir planifierRechargementTickets
             (async () => {
               let t = (ticketsRef.current || []).find(x => x.id === m.ticket_id);
               if (!t) {
@@ -6327,7 +6384,9 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
 
   useEffect(() => {
     if (page === "tickets-admin" || page === "tickets-client" || page === "rapport-jour" || page === "accueil") loadTickets();
-  }, [page, profile]);
+    // profile.id et non profile : un simple rafraîchissement de l'objet profil ne doit pas
+    // relancer le chargement complet de la liste (incident du 02/12/2026).
+  }, [page, profile && profile.id]);
 
   // Historique complet des tickets (admin) chargé une seule fois, quand on en a besoin :
   // filtre « Fermés » ou « Tous », ou recherche dans les tickets.

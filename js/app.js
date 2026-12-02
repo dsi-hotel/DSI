@@ -689,6 +689,7 @@ function App() {
 
       // 3) Validation par email (optionnelle) : crée le lien à token et l'envoie au validateur.
       let validationEnvoyee = false;
+      let erreurValidation = ""; // raison affichée au demandeur si la demande de validation n'est pas partie
       const validateur = nettoyerEmail(tplValues.validateurEmail || "").trim();
       if (validateur) {
         try {
@@ -703,6 +704,10 @@ function App() {
             }),
           });
           const rvData = await rv.json().catch(() => ({}));
+          // Refus du Worker (validateur hors établissement, ticket inconnu…) : on garde la raison
+          // pour l'afficher au demandeur au lieu de l'ignorer en silence (constaté le 02/12/2026).
+          if (!rv.ok || (rvData && rvData.error)) erreurValidation = (rvData && rvData.error) || ("erreur " + rv.status);
+          else if (rvData && rvData.success && !rvData.envoye && !rvData.lien) erreurValidation = "le mail au validateur n'a pas pu être envoyé" + (rvData.erreurEnvoi ? " (" + rvData.erreurEnvoi + ")" : "");
           // Depuis le 01/12/2026, le Worker envoie lui-même le mail au validateur et ne renvoie plus le lien.
           if (rvData && rvData.envoye) {
             validationEnvoyee = true;
@@ -734,10 +739,15 @@ function App() {
             });
             validationEnvoyee = true;
           }
-        } catch (e) {}
+        } catch (e) { erreurValidation = "service de validation injoignable"; }
       }
 
       setTplOk("\u2713 Demande envoyée au support" + (reference ? " (réf. " + reference + ")" : "") + ". Le PDF récapitulatif est joint à la demande." + (validationEnvoyee ? " Une demande de validation a été envoyée à " + validateur + "." : ""));
+      if (validateur && !validationEnvoyee) {
+        setTplError("\u26A0\uFE0F La demande de validation n'a PAS été envoyée à " + validateur + " : " + (erreurValidation || "raison inconnue") +
+          ". Votre demande est bien transmise au support" + (reference ? " (réf. " + reference + ")" : "") +
+          ". Le validateur doit avoir une adresse de votre établissement : répondez au support en indiquant le bon validateur, inutile de renvoyer la demande.");
+      }
       setTplValues({});
     } catch (e) {
       setTplError("Erreur lors de l'envoi : " + (e.message || e));

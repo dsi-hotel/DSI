@@ -1628,6 +1628,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
     window.__dsiLoggedToken = null;
     window.__dsiPageInit = false;
     try { localStorage.removeItem(ACTIVITE_KEY); } catch (e) {}
+    try { localStorage.removeItem(JOUR_CONNEXION_KEY); } catch (e) {}
     try { sessionStorage.removeItem("dsi-hotel-choisi"); } catch (e) {}
     // Déconnexion automatique : on ne ferme QUE la session de ce navigateur
     // (scope "local"). Sinon, sur un compte hôtel partagé, l'inactivité d'un
@@ -1707,6 +1708,45 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
       window.removeEventListener("focus", onVisibility);
     };
   }, [session, isAdmin, recoveryMode, !!profile]);
+
+  // ---------- DÉCONNEXION QUOTIDIENNE À MINUIT (heure de Paris) ----------
+  // Chaque nuit à minuit, toute session ouverte est fermée (dans ce navigateur
+  // seulement) puis la page est rechargée : à la reconnexion, le navigateur
+  // relit index.html et charge la dernière version du portail (DSI_VERSION).
+  // Le jour de connexion est mémorisé : un onglet ou un navigateur rouvert le
+  // lendemain avec une session encore valide est déconnecté immédiatement.
+  useEffect(() => {
+    if (!session || recoveryMode) return;
+    const jourParis = () => {
+      try {
+        return new Intl.DateTimeFormat("fr-CA", { timeZone: "Europe/Paris", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+      } catch (e) { return new Date().toDateString(); }
+    };
+    let jour = null;
+    try { jour = localStorage.getItem(JOUR_CONNEXION_KEY); } catch (e) {}
+    if (!jour) {
+      jour = jourParis();
+      try { localStorage.setItem(JOUR_CONNEXION_KEY, jour); } catch (e) {}
+    }
+    let done = false;
+    const verifier = async () => {
+      if (done || jourParis() === jour) return;
+      done = true;
+      setIdleWarning(false);
+      await doLogout({ local: true });
+      window.location.replace(window.location.pathname);
+    };
+    verifier();
+    const timer = setInterval(verifier, 30000);
+    const onVisibility = () => { if (!document.hidden) verifier(); };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", onVisibility);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onVisibility);
+    };
+  }, [session, recoveryMode]);
 
   // Bouton "Je suis toujours là" : relance simplement l'activité
   const stayConnected = () => {

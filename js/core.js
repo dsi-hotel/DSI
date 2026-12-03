@@ -423,6 +423,8 @@ const SUPABASE_KEY = "sb_publishable_0bUT3AjMaWBI9qQa9ZKmrA_3BRqNvbL";
 // (sessionStorage, clé dédiée) : elle ne remplace jamais la session admin des autres onglets.
 const APERCU_CLIENT = (() => { try { return new URLSearchParams(window.location.search).get("apercu") === "1"; } catch (e) { return false; } })();
 const ACTIVITE_KEY = APERCU_CLIENT ? "dsi-apercu-activity" : "dsi-last-activity";
+// Jour (heure de Paris) où la session a été ouverte : déconnexion quotidienne à minuit.
+const JOUR_CONNEXION_KEY = APERCU_CLIENT ? "dsi-apercu-jour" : "dsi-jour-connexion";
 
 // ---------- Adresse de chaque page (?page=…) ----------
 // Chaque page du portail a sa propre adresse : le clic droit « Ouvrir dans un nouvel onglet »,

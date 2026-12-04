@@ -9059,17 +9059,20 @@ const nav = isAdmin
   const navLien = (p, props, ...enfants) => React.createElement('a', { ...props, href: lienPage(p),
     onClick: (e) => { if (clicNouvelOnglet(e)) { setMegaOpen(null); return; } e.preventDefault(); goNav(p); } }, ...enfants);
   const nbAlertesMenu = nbAlertesDefenderMenu + nbAlertesSophosMenu + nbAlertesBackupMenu;
-  const badgeDe = (p) => (p === "tickets-admin" && nbAlertesMenu > 0) ? nbAlertesMenu : 0;
+  // Même calcul que l'onglet « Ouverts » de la page Tickets : hors alertes automatiques (sauvegarde, Sophos, Microsoft),
+  // hors notifications, hors Sheraton et hors tickets « En cours », pour que le badge du menu = le compteur de la page.
+  const sheratonIdsMenu = new Set((hotels || []).filter(h => /sheraton/i.test(h.name || "")).map(h => h.id));
+  const nbTicketsOuvertsMenu = isAdmin ? tickets.filter(t => t.status !== "closed" && !t.en_attente && !sheratonIdsMenu.has(t.hotel_id) && !estAlerteAuto(t)).length : 0;
+  const badgeDe = (p) => (p === "tickets-admin" && nbTicketsOuvertsMenu > 0) ? nbTicketsOuvertsMenu : 0;
   // Groupes dans l'ordre d'affichage ; un groupe d'une seule page devient une entrée simple
   const navGroupes = GROUP_ORDER.map(g => ({ id: g, cfg: NAV_GROUPS[g], items: nav.filter(i => i.grp === g) })).filter(g => g.cfg && g.items.length > 1);
   const enGroupe = (it) => it.grp && navGroupes.some(g => g.id === it.grp);
   const navSimples = nav.filter(it => !enGroupe(it));
   const groupeDePage = (navGroupes.find(g => g.items.some(i => i.p === page)) || {}).id || null;
   const badgeGroupe = (g) => g.items.reduce((n, i) => n + badgeDe(i.p), 0);
-  const nbTicketsOuvertsMenu = isAdmin ? tickets.filter(t => t.status !== "closed" && !estNotification(t)).length : 0;
   const encartGroupe = (gid) => {
     if (!isAdmin) return null;
-    if (gid === "sup" && nbTicketsOuvertsMenu > 0 && nav.some(i => i.p === "tickets-admin")) return { n: nbTicketsOuvertsMenu, txt: nbTicketsOuvertsMenu > 1 ? "tickets ouverts" + (nbAlertesMenu > 0 ? ", dont " + nbAlertesMenu + " alerte" + (nbAlertesMenu > 1 ? "s" : "") + " à traiter" : "") : "ticket ouvert", cta: "Voir les tickets", p: "tickets-admin" };
+    if (gid === "sup" && nbTicketsOuvertsMenu > 0 && nav.some(i => i.p === "tickets-admin")) return { n: nbTicketsOuvertsMenu, txt: nbTicketsOuvertsMenu > 1 ? "tickets ouverts" : "ticket ouvert", cta: "Voir les tickets", p: "tickets-admin" };
     if (gid === "sec" && nbAlertesMenu > 0 && nav.some(i => i.p === "tickets-admin")) return { n: nbAlertesMenu, txt: "alerte" + (nbAlertesMenu > 1 ? "s" : "") + " de sécurité ou de sauvegarde en attente dans les tickets", cta: "Traiter les alertes", p: "tickets-admin" };
     return null;
   };
@@ -9158,7 +9161,7 @@ const nav = isAdmin
       onglets.map(o => navLien(o.cible, { key: o.key, className: "dsi-tab dsi-lien" + (o.actif && !plusOpen ? " on" : "") },
         React.createElement('span', { className: "dsi-pill" }, navIco(o.svg, o.emoji, 21)),
         React.createElement('span', { className: "dsi-tl" }, o.label),
-        o.cible === "tickets-admin" && nbAlertesMenu > 0 && React.createElement('span', { style: { position: "absolute", top: 3, left: "calc(50% + 6px)", minWidth: 18, height: 17, padding: "0 5px", borderRadius: 9, background: "#E53E3E", color: "white", fontSize: 10, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 0 0 2px " + SB } }, nbAlertesMenu)
+        o.cible === "tickets-admin" && nbTicketsOuvertsMenu > 0 && React.createElement('span', { style: { position: "absolute", top: 3, left: "calc(50% + 6px)", minWidth: 18, height: 17, padding: "0 5px", borderRadius: 9, background: "#E53E3E", color: "white", fontSize: 10, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 0 0 2px " + SB } }, nbTicketsOuvertsMenu)
       )),
       React.createElement('button', { className: "dsi-tab" + (plusOpen || !dansOnglets ? " on" : ""), onClick: () => setPlusOpen(v => !v), "aria-expanded": plusOpen },
         React.createElement('span', { className: "dsi-pill" }, navSvg("_plus", 21)),

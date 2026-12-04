@@ -1398,13 +1398,42 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   });
 
   // ---------- LOGIN / LOGOUT ----------
+  // Verrouillage des comptes clients : 5 échecs → compte bloqué 10 minutes
+  // (fonctions login_guard_* + hook Supabase). Les comptes admin ne sont jamais bloqués.
+  const msgBlocage = (min) =>
+    "🔒 Compte temporairement bloqué : 5 tentatives de connexion ont échoué. " +
+    "Par sécurité, réessayez dans " + (min || 10) + " minute" + ((min || 10) > 1 ? "s" : "") +
+    ". Mot de passe oublié ? Utilisez le lien « Mot de passe oublié » ou contactez support@dsihotel.com.";
+  const loginEnCours = useRef(false);
   const doLogin = async () => {
+    if (loginEnCours.current) return; // évite les envois multiples (double-clic, Entrée répétée)
+    loginEnCours.current = true;
     setLoggingIn(true);
     setLoginErr("");
-    try { localStorage.setItem(ACTIVITE_KEY, String(Date.now())); } catch (e) {}
-    const { error } = await sb.auth.signInWithPassword({ email, password: pw });
-    if (error) setLoginErr("Email ou mot de passe incorrect.");
-    setLoggingIn(false);
+    try {
+      try { localStorage.setItem(ACTIVITE_KEY, String(Date.now())); } catch (e) {}
+      const em = (email || "").trim();
+      try {
+        const { data: g } = await sb.rpc("login_guard_check", { p_email: em });
+        if (g && g.locked) { setLoginErr(msgBlocage(g.minutes)); return; }
+      } catch (e) {}
+      const { error } = await sb.auth.signInWithPassword({ email: em, password: pw });
+      if (!error) return;
+      if (error.status === 403 && /bloqu/i.test(error.message || "")) { setLoginErr("🔒 " + error.message); return; }
+      let msg = "Email ou mot de passe incorrect.";
+      if (error.status === 400) {
+        try {
+          const { data: f } = await sb.rpc("login_guard_fail", { p_email: em });
+          if (f && f.locked) msg = msgBlocage(f.minutes);
+          else if (f && f.remaining && f.remaining <= 2)
+            msg += " Attention : encore " + f.remaining + " essai" + (f.remaining > 1 ? "s" : "") + " avant blocage du compte pendant 10 minutes.";
+        } catch (e) {}
+      }
+      setLoginErr(msg);
+    } finally {
+      loginEnCours.current = false;
+      setLoggingIn(false);
+    }
   };
 
   // Mot de passe oublié : réinitialisation self-service via l'email d'authentification

@@ -890,7 +890,7 @@ function App() {
     setOccupe(true); setErrAuth("");
     const { error } = await sb.auth.signInWithPassword({ email: email.trim(), password: pw });
     setOccupe(false);
-    if (error) setErrAuth("Email ou mot de passe incorrect.");
+    if (error) setErrAuth(error.status === 403 && /bloqu/i.test(error.message || "") ? "🔒 " + error.message : "Email ou mot de passe incorrect.");
   }
   async function verifier() {
     const c = code.replace(/\s/g, "");

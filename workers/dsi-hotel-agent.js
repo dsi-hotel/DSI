@@ -1237,13 +1237,19 @@ async function lancerScripts(env, orgId, deviceId, scripts, assistant, message, 
         body: JSON.stringify({ jeton, cle: s.cle, ticket_id: ticketId || null, device_id: String(deviceId) }) });
       const base = String(env.AGENT_URL || AGENT_URL_DEFAUT).trim().replace(/\/+$/, "");
       parametres = `-Callback ${base}/callback -Token ${jeton}` + extra;
+    } else if (s.convention === "ninja") {
+      // Script NinjaOne existant, utilisé tel quel (il ne renvoie rien à Oscar) : aucun paramètre ajouté ;
+      // le résultat est lu dans les activités NinjaOne de l'appareil (« Action completed: <nom> Result: SUCCESS »).
+      await sbJson(env, "agent_resultats", { method: "POST", headers: { Prefer: "return=minimal" },
+        body: JSON.stringify({ jeton, cle: s.cle, ticket_id: ticketId || null, device_id: String(deviceId) }) });
+      parametres = extra.trim();
     } else {
       parametres = `-Jeton ${jeton} -Champ ${String(s.champ_resultat || "").replace(/[^A-Za-z0-9]/g, "") || champ}` + extra;
     }
     const lancer = jt => fetch(jt.host + "/v2/device/" + encodeURIComponent(deviceId) + "/script/run", {
       method: "POST",
       headers: { Authorization: "Bearer " + jt.token, "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({ type: "SCRIPT", id: scriptId, runAs, parameters: parametres }),
+      body: JSON.stringify(Object.assign({ type: "SCRIPT", id: scriptId, runAs }, parametres ? { parameters: parametres } : {})),
     });
     let res = await lancer(g);
     if (res.status === 401) { ninjaCache = null; g = await ninjaToken(env); res = await lancer(g); } // 401 = rien n'a été lancé : un seul nouvel essai
@@ -1294,11 +1300,43 @@ async function lireResultats(env, deviceId, jetons) {
   const sources = [];
   try { sources.push(await ninjaGet(env, "/v2/device/" + encodeURIComponent(deviceId) + "/custom-fields")); } catch (_) {}
   try { sources.push(await ninjaGet(env, "/v2/device/" + encodeURIComponent(deviceId) + "/activities?pageSize=60")); } catch (_) {}
-  return jetons.map(j => {
+  const resultats = jetons.map(j => {
     let r = recus[j.jeton] || null;
     for (const s of sources) { if (r) break; r = chercherResultat(s, j.jeton); }
     return { cle: j.cle, jeton: j.jeton, pret: !!r, resultat: r };
   });
+  // Scripts « ninja » (sans retour) : résultat déduit de l'activité NinjaOne « Action completed » postérieure au lancement
+  const manquants = resultats.filter(r => !r.pret);
+  if (manquants.length) {
+    try {
+      const l = manquants.map(r => '"' + String(r.jeton).replace(/[^A-Za-z0-9]/g, "") + '"').join(",");
+      const lances = await sbJson(env, `agent_resultats?jeton=in.(${l})&select=jeton,cle,cree_le`);
+      const cles = [...new Set((lances || []).map(x => x.cle))].map(c => '"' + String(c).replace(/[^A-Za-z0-9_]/g, "") + '"').join(",");
+      const defs = cles ? await sbJson(env, `agent_scripts?cle=in.(${cles})&convention=eq.ninja&select=cle,ninja_script_nom`) : [];
+      const nomDe = Object.fromEntries((defs || []).map(d => [d.cle, String(d.ninja_script_nom || "").trim().toLowerCase()]));
+      const acts = [];
+      for (const src of sources) { const a = Array.isArray(src) ? src : (src && (src.activities || src.results)) || []; if (Array.isArray(a)) a.forEach(x => acts.push(x)); }
+      for (const r of manquants) {
+        const lan = (lances || []).find(x => x.jeton === r.jeton);
+        const nom = lan && nomDe[lan.cle];
+        if (!nom) continue;
+        const depuis = new Date(lan.cree_le).getTime() - 30000;
+        const fin = acts.filter(a => {
+          const t = Number(a.activityTime) ? (Number(a.activityTime) < 1e12 ? Number(a.activityTime) * 1000 : Number(a.activityTime)) : new Date(a.activityTime || 0).getTime();
+          const txt = String(a.message || a.description || "").toLowerCase();
+          return t >= depuis && (String(a.sourceName || "").trim().toLowerCase() === nom || txt.includes(nom)) && /action completed|action failed|terminée|échouée/i.test(txt + " " + (a.statusCode || "") + " " + (a.status || ""));
+        })[0];
+        if (!fin) continue;
+        const txt = String(fin.message || fin.description || "");
+        const succes = /result:\s*success/i.test(txt) || String(fin.activityResult || "").toUpperCase() === "SUCCESS";
+        r.resultat = { status: succes ? "ok" : "echec", source: "activité NinjaOne", script: lan.cle, sortie: txt.replace(/\s+/g, " ").slice(0, 600) };
+        r.pret = true;
+        await sbJson(env, `agent_resultats?jeton=eq.${r.jeton}`, { method: "PATCH", headers: { Prefer: "return=minimal" },
+          body: JSON.stringify({ resultat: r.resultat, recu_le: new Date().toISOString() }) }).catch(() => {});
+      }
+    } catch (_) {}
+  }
+  return resultats;
 }
 
 /* ===================== Rapport quotidien d'Oscar (18 h, heure de Paris) =====================

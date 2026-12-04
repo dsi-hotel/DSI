@@ -98,8 +98,6 @@ function Page_tickets_admin(ctx) {
         const ico = (d) => React.createElement('svg', { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" }, React.createElement('path', { d }));
         const cartes = [
           { v: "backup", nb: nbBackupTk, lib: "Alertes sauvegarde", alerte: true, d: "M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 7v10c0 1.7 3.6 3 8 3s8-1.3 8-3V7M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" },
-          { v: "sophos", nb: nbSophosTk, lib: "Alertes Sophos", alerte: true, d: "M7 11V7a5 5 0 0 1 10 0v4M5 11h14v10H5z" },
-          { v: "defender", nb: nbDefender, lib: "Alertes Microsoft", alerte: true, d: "M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z" },
           { v: "sheraton", nb: nbSheraton, lib: "Sheraton", alerte: false, d: "M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6" },
           { v: "notifications", nb: nbNotif, lib: "Notifications (fermées chaque heure)", alerte: false, d: "M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0" },
         ];
@@ -110,21 +108,45 @@ function Page_tickets_admin(ctx) {
           style: { display: "block", width: "100%", textAlign: "left", padding: "8px 12px", border: "none", background: "transparent", borderRadius: 6, fontSize: 13, color: rouge ? "#C53030" : "#333", cursor: "pointer", fontFamily: "inherit" } }, lib);
         const sepMenu = (k) => React.createElement('div', { key: k, style: { height: 1, background: "#EEF0F5", margin: "4px 2px" } });
         return React.createElement('div', { style: { display: "flex", flexDirection: "column", gap: 12, marginBottom: 14 } },
-          // Cartes d'alertes
-          React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "repeat(2, minmax(0, 1fr))" : "repeat(5, minmax(0, 1fr))", gap: 12 } },
-            cartes.map(c => {
-              const rouge = c.alerte && c.nb > 0;
-              const actif = ticketFilter === c.v;
-              return React.createElement('button', { key: c.v, "data-no-invert": rouge ? "1" : undefined, onClick: () => setTicketFilter(actif ? "open" : c.v), title: actif ? "Revenir aux tickets ouverts" : "Afficher : " + c.lib,
-                style: { textAlign: "left", display: "flex", alignItems: "center", gap: 12, padding: "12px 14px", background: actif ? (rouge ? "#FFF5F5" : "#FBF7EA") : "white", border: "1px solid " + (actif ? (rouge ? "#C53030" : G) : (rouge ? "#F1B5B5" : "#E2E4EE")), boxShadow: actif ? "0 0 0 1px " + (rouge ? "#C53030" : G) : "none", borderRadius: 10, cursor: "pointer", fontFamily: "inherit" } },
-                React.createElement('span', { style: { width: 36, height: 36, flexShrink: 0, borderRadius: 9, display: "flex", alignItems: "center", justifyContent: "center", background: rouge ? "#FDEDED" : (c.alerte ? "#EEF0F5" : "#F7F1DE"), color: rouge ? "#C53030" : (c.alerte ? "#555" : "#8A6D1F") } }, ico(c.d)),
-                React.createElement('span', { style: { display: "flex", flexDirection: "column", gap: 2, minWidth: 0 } },
-                  React.createElement('span', { style: { fontSize: 22, fontWeight: 700, lineHeight: 1, color: rouge ? "#C53030" : "#1A1A3E" } }, c.nb),
-                  React.createElement('span', { style: { fontSize: 12.5, color: "#555", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } }, c.lib)
+          // Bandeau compteurs — présentation B : infos discrètes à gauche, bloc « sauvegardes + tickets » à droite
+          (() => {
+            const cBackup = cartes.find(c => c.v === "backup");
+            const infos = cartes.filter(c => c.v !== "backup");
+            const rougeB = cBackup.nb > 0;
+            const actifB = ticketFilter === "backup";
+            const libFiltre = (filtres.find(f => f[0] === ticketFilter) || [null, null])[1] || (cartes.find(c => c.v === ticketFilter) || {}).lib;
+            const libTickets = rechercheActive ? "Résultats de recherche" : (ticketFilter === "open" ? "Tickets ouverts" : (libFiltre || "Tickets"));
+            return React.createElement('div', { style: { display: "flex", alignItems: "stretch", gap: 14, flexWrap: isMobile ? "wrap" : "nowrap" } },
+              // Gauche : Sheraton / Notifications en lignes discrètes cliquables
+              React.createElement('div', { style: { flex: 1, minWidth: 0, display: "flex", flexDirection: "column", justifyContent: "center", gap: 4 } },
+                infos.map(c => {
+                  const actif = ticketFilter === c.v;
+                  return React.createElement('button', { key: c.v, onClick: () => setTicketFilter(actif ? "open" : c.v), title: actif ? "Revenir aux tickets ouverts" : "Afficher : " + c.lib,
+                    style: { alignSelf: "flex-start", display: "inline-flex", alignItems: "center", gap: 8, padding: "3px 8px", marginLeft: -8, background: actif ? "#FBF7EA" : "transparent", border: "1px solid " + (actif ? G : "transparent"), borderRadius: 7, cursor: "pointer", fontFamily: "inherit", fontSize: 13, color: actif ? "#6E5815" : "#555" } },
+                    React.createElement('span', { style: { color: "#8A6D1F", display: "inline-flex" } }, ico(c.d)),
+                    React.createElement('b', { style: { color: "#1A1A3E", fontWeight: 700 } }, c.nb),
+                    c.lib
+                  );
+                })
+              ),
+              // Droite : bloc sauvegardes + nombre de tickets en grand
+              React.createElement('div', { style: { display: "flex", alignItems: "stretch", background: "white", border: "1px solid #E2E4EE", borderRadius: 12, overflow: "hidden", flexShrink: 0, width: isMobile ? "100%" : "auto" } },
+                React.createElement('button', { "data-no-invert": rougeB ? "1" : undefined, onClick: () => setTicketFilter(actifB ? "open" : "backup"), title: actifB ? "Revenir aux tickets ouverts" : "Afficher : " + cBackup.lib,
+                  style: { flex: isMobile ? 1 : "none", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 4, padding: "10px 22px", background: actifB ? "#FFF5F5" : (rougeB ? "#FFFAFA" : "white"), border: "none", borderRight: "1px solid #E2E4EE", boxShadow: actifB ? "inset 0 0 0 2px #C53030" : "none", cursor: "pointer", fontFamily: "inherit" } },
+                  React.createElement('span', { style: { display: "inline-flex", alignItems: "center", gap: 7, fontSize: 24, fontWeight: 700, lineHeight: 1, color: rougeB ? "#C53030" : "#1A1A3E" } },
+                    React.createElement('span', { style: { display: "inline-flex", color: rougeB ? "#C53030" : "#888" } }, ico(cBackup.d)), cBackup.nb),
+                  React.createElement('span', { style: { fontSize: 12, color: rougeB ? "#C53030" : "#555", whiteSpace: "nowrap" } }, "Alertes sauvegarde")
+                ),
+                React.createElement('button', { onClick: () => setTicketFilter("open"), title: (rtOk ? "Alertes temps réel actives" : "Connexion temps réel inactive : actualisez la page") + (ticketFilter !== "open" ? " — cliquer pour revenir aux tickets ouverts" : ""),
+                  style: { flex: isMobile ? 1 : "none", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 4, padding: "8px 30px", minWidth: 150, background: "white", border: "none", cursor: ticketFilter === "open" ? "default" : "pointer", fontFamily: "inherit" } },
+                  React.createElement('span', { style: { fontSize: 44, fontWeight: 800, lineHeight: 1, color: "#1A1A3E" } }, list.length),
+                  React.createElement('span', { style: { display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: "#555", whiteSpace: "nowrap" } },
+                    React.createElement('span', { style: { width: 7, height: 7, borderRadius: "50%", background: rtOk ? "#38A169" : "#DD6B20" } }),
+                    libTickets)
                 )
-              );
-            })
-          ),
+              )
+            );
+          })(),
           // Filtres + recherche + actions
           React.createElement('div', { style: { display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" } },
             filtres.map(([v, lbl]) => React.createElement('button', { key: v, onClick: () => setTicketFilter(v), style: { padding: "6px 14px", border: "1px solid " + (ticketFilter === v ? G : "#DDE0EA"), background: ticketFilter === v ? "#F7F1DE" : "white", color: ticketFilter === v ? "#6E5815" : "#444", borderRadius: 18, fontSize: 12.5, cursor: "pointer", fontWeight: ticketFilter === v ? 600 : 400, fontFamily: "inherit" } }, lbl)),
@@ -139,10 +161,6 @@ function Page_tickets_admin(ctx) {
             }),
             ticketSearch && React.createElement('button', { onClick: () => setTicketSearch(""), title: "Effacer", style: { position: "absolute", right: 8, top: "50%", transform: "translateY(-50%)", border: "none", background: "none", color: "#999", fontSize: 15, cursor: "pointer", lineHeight: 1, padding: 2 } }, "✕")
           ),
-            React.createElement('span', { title: rtOk ? "Alertes temps réel actives (nouveaux tickets signalés en direct)" : "Connexion temps réel inactive : actualisez la page", style: { display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: "#555", whiteSpace: "nowrap" } },
-              React.createElement('span', { style: { width: 7, height: 7, borderRadius: "50%", background: rtOk ? "#38A169" : "#DD6B20" } }),
-              list.length + (list.length > 1 ? " tickets" : " ticket")
-            ),
             mergeMode && React.createElement('button', { onClick: () => { setMergeMode(false); setMergeSel([]); }, style: { padding: "0 12px", height: 34, border: "1px solid " + G, background: "#F7F1DE", color: "#6E5815", borderRadius: 8, fontSize: 12.5, cursor: "pointer", fontWeight: 600, fontFamily: "inherit" } }, "✕ Annuler la fusion"),
             closeMode && React.createElement('button', { onClick: () => { setCloseMode(false); setCloseSel([]); }, style: { padding: "0 12px", height: 34, border: "1px solid #E53E3E", background: "#FFF5F5", color: "#C53030", borderRadius: 8, fontSize: 12.5, cursor: "pointer", fontWeight: 600, fontFamily: "inherit" } }, "✕ Annuler la fermeture"),
             React.createElement('button', { onClick: ouvrirTicketTelephone, title: "Enregistrer un appel reçu au support", style: { padding: "0 14px", height: 34, border: "none", background: SB, color: "white", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap" } }, "+ Ticket téléphone"),

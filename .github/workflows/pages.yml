@@ -31,7 +31,7 @@ jobs:
       - name: Préparer le site (liste blanche)
         run: |
           mkdir _site
-          cp index.html rh.html tableau.html CNAME .nojekyll _site/
+          cp index.html rh.html tableau.html CNAME .nojekyll manifest.webmanifest sw.js offline.html _site/
           cp -r js img _site/
           echo "Fichiers publiés :" && find _site -type f | sort
       - uses: actions/configure-pages@v5

@@ -4,6 +4,15 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>DSI Hotel — Intranet</title>
+<!-- Appli installable sur téléphone (PWA) -->
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#1a1a3e">
+<link rel="icon" type="image/png" sizes="192x192" href="/img/app/icon-192.png">
+<link rel="apple-touch-icon" href="/img/app/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="DSI Hotel">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
 <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -88,7 +97,7 @@
 <div id="root"></div>
 <script>
 // Version des fichiers JS : À CHANGER À CHAQUE DÉPLOIEMENT (évite qu'un navigateur garde un ancien fichier en cache)
-window.DSI_VERSION = "2026-12-03-deconnexion-minuit";
+window.DSI_VERSION = "2026-12-08-appli-mobile";
 // Ordre de chargement : core.js d'abord, puis les pages, app.js en dernier (async=false garde l'ordre)
 [
   "js/core.js",
@@ -137,6 +146,14 @@ window.DSI_VERSION = "2026-12-03-deconnexion-minuit";
   s.onerror = function () { document.body.insertAdjacentHTML("afterbegin", '<div style="padding:16px;background:#fee;color:#900;font-family:sans-serif">Erreur de chargement : ' + f + ' — rechargez la page (Ctrl+F5).</div>'); };
   document.body.appendChild(s);
 });
+</script>
+<script>
+// Appli installable (PWA) : enregistrement du service worker (voir sw.js — aucune donnée mise en cache)
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", function () {
+    navigator.serviceWorker.register("/sw.js").catch(function (e) { console.warn("Service worker non enregistré :", e); });
+  });
+}
 </script>
 </body>
 </html>

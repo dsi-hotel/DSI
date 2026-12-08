@@ -5724,10 +5724,12 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
     let q; try { q = new URLSearchParams(window.location.search); } catch (e) { return; }
     if (q.get("state") !== "provisioning") return;
     const ok = /^true$/i.test(q.get("admin_consent") || "");
+    // Mémorise le consentement pour afficher le bouton en vert sur la fiche du tenant
+    if (ok && q.get("tenant")) sb.from("m365_tenants").update({ consent_prov_le: new Date().toISOString() }).eq("tenant_id", q.get("tenant")).then(() => loadM365(true));
     setMsTab("tenants");
     setPage("m365");
     setMsMsg(ok
-      ? "✅ Consentement « création de comptes » accordé pour le tenant " + (q.get("tenant") || "") + ". Cochez « Création de comptes » sur la fiche du tenant pour l'activer."
+      ? "✅ Consentement « création de comptes » accordé pour le tenant " + (q.get("tenant") || "") + ". Cochez « Création de comptes » sur la fiche du tenant pour l'activer (le bouton passe en vert)."
       : "❌ Consentement « création de comptes » non accordé : " + (q.get("error_description") || q.get("error") || "annulé") + ".");
     try { const u = new URL(window.location.href); ["admin_consent", "tenant", "state", "error", "error_description", "error_uri", "error_subcode"].forEach(k => u.searchParams.delete(k)); window.history.replaceState(null, "", u.pathname + u.search + u.hash); } catch (e) {}
   }, [isAdmin]);

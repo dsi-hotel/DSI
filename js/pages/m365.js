@@ -15,7 +15,7 @@ function Page_m365(ctx) {
     const SRCM = { microsoftDefenderForOffice365: "Defender pour Office 365", azureAdIdentityProtection: "Entra ID Protection", microsoftDefenderForCloudApps: "Defender for Cloud Apps", microsoftDefenderForEndpoint: "Defender for Endpoint", microsoftDefenderForIdentity: "Defender for Identity", microsoft365Defender: "Defender XDR", microsoftDataLossPrevention: "Protection contre la perte de données" };
     const tenantDe = (id) => msTenants.find(t => t.tenant_id === id);
     const nomHotelM = (id) => { const h = hotels.find(x => x.id === id); return h ? h.name : null; };
-    const nomTenant = (id) => { const t = tenantDe(id); if (!t) return "Tenant inconnu"; return nomHotelM(t.hotel_id) || t.nom; };
+    const nomTenant = (id) => { const t = tenantDe(id); if (!t) return "Tenant inconnu"; if ((msPartages || []).some(p => p.tenant_id === id)) return t.nom || "Tenant partagé"; return nomHotelM(t.hotel_id) || t.nom; };
     const estOuverte = (a) => a.statut !== "resolved";
     const enErreur = (t) => t.actif && t.derniere_erreur && !/^Plus de/.test(t.derniere_erreur);
     const actifsT = msTenants.filter(t => t.actif);
@@ -49,12 +49,11 @@ function Page_m365(ctx) {
     msTenants.forEach(t => {
       const parts = partagesDe(t.tenant_id);
       if (!parts.length) { cartes.push({ cle: t.tenant_id, t, hotelId: null, nom: nomTenant(t.tenant_id), principal: true, parts }); return; }
-      const ids = parts.map(p => p.hotel_id);
-      if (!t.hotel_id || !ids.includes(t.hotel_id)) cartes.push({ cle: t.tenant_id + ":principal", t, hotelId: t.hotel_id || null, nom: nomTenant(t.tenant_id), principal: true, parts, domaines: [] });
-      parts.forEach(p => cartes.push({ cle: t.tenant_id + ":" + p.hotel_id, t, hotelId: p.hotel_id, nom: nomHotelM(p.hotel_id) || "?", principal: p.hotel_id === t.hotel_id, parts, domaines: p.domaines || [] }));
+      cartes.push({ cle: t.tenant_id + ":principal", t, hotelId: null, nom: t.nom || "Tenant partagé", principal: true, estTenant: true, parts, domaines: [] });
+      parts.forEach(p => cartes.push({ cle: t.tenant_id + ":" + p.hotel_id, t, hotelId: p.hotel_id, nom: nomHotelM(p.hotel_id) || "?", principal: false, parts, domaines: p.domaines || [] }));
     });
     // Alertes d'une carte : celles de l'hôtel ; la carte principale garde aussi les alertes non réparties (hotel_id vide)
-    const alertesDeCarte = (c, liste) => liste.filter(a => a.tenant_id === c.t.tenant_id && (!c.parts.length || a.hotel_id === c.hotelId || (c.principal && !a.hotel_id)));
+    const alertesDeCarte = (c, liste) => liste.filter(a => a.tenant_id === c.t.tenant_id && (!c.parts.length || (c.estTenant ? !a.hotel_id : a.hotel_id === c.hotelId)));
     const valeurFiltre = (c) => c.parts.length ? "h:" + c.tenant_id_hotel : c.t.tenant_id;
     cartes.forEach(c => { c.tenant_id_hotel = c.t.tenant_id + "|" + (c.hotelId || "") + "|" + (c.principal ? "1" : "0"); c.filtre = valeurFiltre(c); });
     const carteDuFiltre = (f) => cartes.find(c => c.filtre === f);
@@ -167,10 +166,11 @@ function Page_m365(ctx) {
             const hautesT = ouvT.filter(a => a.severite === "high").length;
             const err = enErreur(t);
             const lic = Array.isArray(t.licences) ? t.licences : [];
-            const nomPrincipal = nomTenant(t.tenant_id);
-            const autres = c.parts.filter(p => p.hotel_id !== c.hotelId).map(p => nomHotelM(p.hotel_id) || "?").sort((x, y) => x.localeCompare(y));
+            const nomPrincipal = partage ? (t.nom || "Tenant partagé") : nomTenant(t.tenant_id);
+            const autres = c.parts.filter(p => c.estTenant || p.hotel_id !== c.hotelId).map(p => nomHotelM(p.hotel_id) || "?").sort((x, y) => x.localeCompare(y));
             const manque = /missing service principal|AADSTS7000229|AADSTS700016|Consentement administrateur manquant/i.test(String(t.derniere_erreur || ""));
             const consentOk = !manque && !!t.derniere_synchro;
+            const consentProvOk = !!t.consent_prov_le;
             const surTous = partage ? " (commun aux " + c.parts.length + " établissements du tenant)" : "";
             return React.createElement('div', { key: c.cle, style: { background: t.actif ? "white" : "#FAFAFC", border: "1px solid " + (err ? "#F5B5B5" : "#E8E8F0"), borderLeft: "5px solid " + (!t.actif ? "#CBD5E0" : err ? "#C53030" : hautesT ? "#C53030" : ouvT.length ? "#DD6B20" : "#2F855A"), borderRadius: 10, padding: "11px 15px", opacity: t.actif ? 1 : 0.7 } },
               React.createElement('div', { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" } },
@@ -182,15 +182,16 @@ function Page_m365(ctx) {
                 React.createElement('span', { style: { marginLeft: "auto", fontSize: 11, color: "#999" } }, t.derniere_synchro ? "Synchro : " + fmtDateHeureFr2(t.derniere_synchro) : "En attente de première synchro")),
               React.createElement('div', { style: { fontSize: 11, color: "#AAA", marginTop: 4, fontFamily: "monospace", wordBreak: "break-all" } }, t.tenant_id + (lic.length ? "  ·  " + lic.join(", ") : "")),
               partage && React.createElement('div', { style: { marginTop: 7, fontSize: 12, color: "#2B6CB0", background: "#EBF4FF", border: "1px solid #BEE3F8", borderRadius: 7, padding: "6px 9px", display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" } },
-                React.createElement('span', { style: { fontWeight: 600 } }, "🏢 Tenant partagé" + (c.principal ? " (établissement principal)" : " avec " + nomPrincipal) + " :"),
-                React.createElement('span', { title: autres.join("\n") }, autres.length + " autre" + (autres.length > 1 ? "s" : "") + " établissement" + (autres.length > 1 ? "s" : "") + " — " + autres.join(", ")),
-                c.hotelId && c.parts.some(p => p.hotel_id === c.hotelId) && React.createElement('button', { onClick: () => msRetirerPartage(c.hotelId, c.nom), title: "Retirer cet établissement du tenant partagé", style: { marginLeft: "auto", border: "1px solid #BEE3F8", background: "white", borderRadius: 7, cursor: "pointer", color: "#888", fontSize: 11.5, padding: "2px 8px" } }, "Dissocier")),
+                React.createElement('span', { style: { fontWeight: 600 } }, c.estTenant ? "🏢 Tenant principal — " + c.parts.length + " établissements rattachés :" : "🏢 Tenant partagé avec " + nomPrincipal + " (tenant principal) :"),
+                React.createElement('span', { title: autres.join("\n") }, c.estTenant ? autres.join(", ") : autres.length + " autre" + (autres.length > 1 ? "s" : "") + " établissement" + (autres.length > 1 ? "s" : "") + " — " + autres.join(", ")),
+                !c.estTenant && c.hotelId && c.parts.some(p => p.hotel_id === c.hotelId) && React.createElement('button', { onClick: () => msRetirerPartage(c.hotelId, c.nom), title: "Retirer cet établissement du tenant partagé", style: { marginLeft: "auto", border: "1px solid #BEE3F8", background: "white", borderRadius: 7, cursor: "pointer", color: "#888", fontSize: 11.5, padding: "2px 8px" } }, "Dissocier")),
               err && (c.principal || !partage
                 ? React.createElement('div', { style: { marginTop: 7, fontSize: 12, color: "#C53030", background: "#FDECEC", border: "1px solid #F5B5B5", borderRadius: 7, padding: "6px 9px", wordBreak: "break-word" } }, "⚠️ " + t.derniere_erreur)
                 : React.createElement('div', { title: t.derniere_erreur, style: { marginTop: 7, fontSize: 12, color: "#C53030", background: "#FDECEC", border: "1px solid #F5B5B5", borderRadius: 7, padding: "6px 9px" } }, "⚠️ Erreur de synchronisation sur le tenant partagé — détail sur la carte « " + nomPrincipal + " »")),
               t.defender === false && React.createElement('div', { style: { marginTop: 7, fontSize: 12, color: "#8A6D1F", background: "#FFFBEB", border: "1px solid #F0D98A", borderRadius: 7, padding: "6px 9px" } }, "Pas de licence Defender pour Office 365 (Business Premium ou Defender P1/P2) : seules les alertes de base remontent."),
               React.createElement('div', { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 8 } },
-                c.principal && React.createElement('select', { value: t.hotel_id || "", onChange: e => msMajTenant(t.tenant_id, { hotel_id: e.target.value || null }, "✅ Rattachement enregistré pour « " + t.nom + " »."), title: partage ? "Établissement principal du tenant : reçoit les alertes non réparties par domaine" : undefined, style: { padding: "5px 8px", border: "1px solid #DDD", borderRadius: 7, fontSize: 12, maxWidth: 260 } },
+                c.estTenant && React.createElement('span', { style: { fontSize: 12, color: "#666" } }, "Alertes non réparties →"),
+                c.principal && React.createElement('select', { value: t.hotel_id || "", onChange: e => msMajTenant(t.tenant_id, { hotel_id: e.target.value || null }, "✅ Rattachement enregistré pour « " + t.nom + " »."), title: partage ? "Établissement qui reçoit les alertes du tenant non réparties par domaine (ex. comptes @dsihotel.fr)" : undefined, style: { padding: "5px 8px", border: "1px solid #DDD", borderRadius: 7, fontSize: 12, maxWidth: 260 } },
                   React.createElement('option', { value: "" }, "— Non rattaché (pas de ticket auto) —"),
                   hotelsTries.map(h => React.createElement('option', { key: h.id, value: h.id }, h.name))),
                 React.createElement('label', { title: partage ? "Réglage du tenant" + surTous : undefined, style: { fontSize: 12, color: "#555", display: "flex", alignItems: "center", gap: 5, cursor: "pointer" } },
@@ -199,9 +200,9 @@ function Page_m365(ctx) {
                   React.createElement('input', { type: "checkbox", checked: !!t.provisioning_actif, onChange: e => { if (partage && !window.confirm((e.target.checked ? "Activer" : "Désactiver") + " la création de comptes sur le tenant partagé ? Cela s'applique aux " + c.parts.length + " établissements.")) return; msMajTenant(t.tenant_id, { provisioning_actif: e.target.checked }, (e.target.checked ? "✅ Création de comptes activée" : "⏸ Création de comptes désactivée") + " pour « " + (partage ? "tenant partagé " + nomPrincipal : t.nom) + " »."); } }), "📧 Création de comptes"),
                 // Consentement de l'app de supervision — un seul consentement par tenant : sur un tenant partagé, il vaut pour tous les établissements
                 React.createElement('a', { href: lienConsent(t.tenant_id), target: "_blank", rel: "noopener noreferrer", title: "App « DSI Hotel – Supervision M365 » (lecture des alertes et licences). À ouvrir avec un compte administrateur global de ce tenant." + (partage ? " Un seul consentement vaut pour les " + c.parts.length + " établissements du tenant." : ""),
-                  style: { fontSize: 12, textDecoration: "none", borderRadius: 7, padding: "4px 10px", fontWeight: manque ? 700 : 400, color: manque ? "white" : consentOk && partage ? "#2F855A" : "#1F4E8C", background: manque ? "#C53030" : consentOk && partage ? "#E9F6EE" : "white", border: "1px solid " + (manque ? "#C53030" : consentOk && partage ? "#B7E0C6" : "#BFD5F2") } },
-                  manque ? "⚠️ Consentement supervision" : consentOk && partage ? "✓ Supervision accordée (tenant partagé)" : "🔗 Consentement supervision"),
-                M365_PROV_APP_ID && React.createElement('a', { href: lienConsentProv(t.tenant_id), target: "_blank", rel: "noopener noreferrer", title: "App « DSI Hotel Provisioning » (création de comptes). Avant le premier consentement, ajoutez l'ID de ce tenant dans « Allowed tenants » de l'app (Entra DSI Hotel → Authentication → Supported accounts), sinon erreur AADSTS7000119. À ouvrir avec un compte administrateur global de ce tenant." + (partage ? " Un seul consentement vaut pour les " + c.parts.length + " établissements du tenant." : ""), style: { fontSize: 12, color: "#1F4E8C", textDecoration: "none", border: "1px solid #BFD5F2", borderRadius: 7, padding: "4px 10px" } }, "🔑 Consentement création de comptes" + (partage ? " (tenant partagé)" : "")),
+                  style: { fontSize: 12, textDecoration: "none", borderRadius: 7, padding: "4px 10px", fontWeight: manque ? 700 : 400, color: manque ? "white" : consentOk ? "#2F855A" : "#1F4E8C", background: manque ? "#C53030" : consentOk ? "#E9F6EE" : "white", border: "1px solid " + (manque ? "#C53030" : consentOk ? "#B7E0C6" : "#BFD5F2") } },
+                  manque ? "⚠️ Consentement supervision" : consentOk ? "✓ Supervision accordée" + (partage ? " (tenant partagé)" : "") : "🔗 Consentement supervision"),
+                M365_PROV_APP_ID && React.createElement('a', { href: lienConsentProv(t.tenant_id), target: "_blank", rel: "noopener noreferrer", title: "App « DSI Hotel Provisioning » (création de comptes). Avant le premier consentement, ajoutez l'ID de ce tenant dans « Allowed tenants » de l'app (Entra DSI Hotel → Authentication → Supported accounts), sinon erreur AADSTS7000119. À ouvrir avec un compte administrateur global de ce tenant." + (partage ? " Un seul consentement vaut pour les " + c.parts.length + " établissements du tenant." : ""), style: { fontSize: 12, textDecoration: "none", borderRadius: 7, padding: "4px 10px", color: consentProvOk ? "#2F855A" : "#1F4E8C", background: consentProvOk ? "#E9F6EE" : "white", border: "1px solid " + (consentProvOk ? "#B7E0C6" : "#BFD5F2") } }, (consentProvOk ? "✓ Création de comptes accordée" : "🔑 Consentement création de comptes") + (partage ? " (tenant partagé)" : "")),
                 btn("Alertes" + (ouvT.length ? " (" + ouvT.length + ")" : ""), () => { setMsFiltre(c.filtre); setMsTab("alertes"); }, { style: { padding: "4px 10px" } }))
             );
           })

@@ -6791,11 +6791,14 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   // Transfert ("Faire suivre") : envoie le fil complet du ticket à une adresse
   // externe, via le Worker /send. N'écrit rien dans le ticket (simple envoi).
   const transfererTicket = async (ticket) => {
-    const dest = (fwdEmail || "").trim();
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(dest)) {
-      setFwdMsg("Adresse email invalide.");
+    // Plusieurs destinataires possibles, séparés par une virgule, un point-virgule ou un espace
+    const dests = Array.from(new Set((fwdEmail || "").split(/[,;\s]+/).map(a => a.trim().toLowerCase()).filter(Boolean)));
+    const invalides = dests.filter(a => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a));
+    if (!dests.length || invalides.length) {
+      setFwdMsg(invalides.length ? ("Adresse invalide : " + invalides.join(", ")) : "Indiquez au moins une adresse email.");
       return;
     }
+    const dest = dests.join(", ");
     setFwdBusy(true);
     setFwdMsg("");
     try {
@@ -6826,7 +6829,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
       const res = await fetchEmailApi({
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ to: dest, subject: sujet, text, html, replyTo: SUPPORT_EMAIL, fromName: adminFromName() }),
+        body: JSON.stringify(Object.assign({ to: dests[0], subject: sujet, text, html, replyTo: SUPPORT_EMAIL, fromName: adminFromName() }, dests.length > 1 ? { cc: dests.slice(1) } : {})),
       });
       if (!res.ok) {
         const d = await res.text().catch(() => "");
@@ -9246,8 +9249,9 @@ const nav = isAdmin
       React.createElement('div', { style: { background: "white", borderRadius: 12, padding: 22, width: 460, maxWidth: "100%" } },
         React.createElement('div', { style: { fontWeight: 600, fontSize: 15, color: "#1a1a3e", marginBottom: 4 } }, "↪ Faire suivre le ticket"),
         React.createElement('div', { style: { fontSize: 12, color: "#888", marginBottom: 16 } }, (fwdTicket.reference ? fwdTicket.reference + " · " : "") + (fwdTicket.subject || "Demande de support")),
-        React.createElement('label', { style: { display: "block", fontSize: 11, fontWeight: 600, color: "#555", marginBottom: 4 } }, "Destinataire *"),
-        React.createElement('input', { value: fwdEmail, onChange: e => setFwdEmail(e.target.value), placeholder: "adresse@exemple.com", type: "email", style: { width: "100%", padding: "9px 11px", border: "1px solid #DDD", borderRadius: 7, fontSize: 13, marginBottom: 12, boxSizing: "border-box" } }),
+        React.createElement('label', { style: { display: "block", fontSize: 11, fontWeight: 600, color: "#555", marginBottom: 4 } }, "Destinataires *"),
+        React.createElement('input', { value: fwdEmail, onChange: e => setFwdEmail(e.target.value), placeholder: "adresse1@exemple.com, adresse2@exemple.com", type: "email", multiple: true, autoCapitalize: "none", autoCorrect: "off", style: { width: "100%", padding: "9px 11px", border: "1px solid #DDD", borderRadius: 7, fontSize: 13, marginBottom: 4, boxSizing: "border-box" } }),
+        React.createElement('div', { style: { fontSize: 11, color: "#999", marginBottom: 12 } }, "Plusieurs personnes : séparez les adresses par une virgule. La première reçoit le mail, les autres sont en copie."),
         React.createElement('label', { style: { display: "block", fontSize: 11, fontWeight: 600, color: "#555", marginBottom: 4 } }, "Message d'accompagnement (optionnel)"),
         React.createElement('textarea', { value: fwdNote, onChange: e => setFwdNote(e.target.value), placeholder: "Ex : Bonjour, peux-tu prendre en charge cette demande ? Merci.", rows: 3, style: { width: "100%", padding: "9px 11px", border: "1px solid #DDD", borderRadius: 7, fontSize: 13, marginBottom: 8, boxSizing: "border-box", resize: "vertical", fontFamily: "inherit" } }),
         React.createElement('div', { style: { fontSize: 11, color: "#999", marginBottom: 14, lineHeight: 1.5 } }, "L'intégralité du fil (demande initiale + réponses) sera incluse dans l'email."),

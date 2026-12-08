@@ -91,13 +91,29 @@
   .dsi-mtile.on{background:#FBF3DF;color:#7A5A12}
   .dsi-mtile .dsi-tico{width:36px;height:36px;border-radius:12px}
   html.dsi-dark #root svg.dsi-ico{filter:none}
+  /* ====== LIENS DU MENU : jamais soulignés (Safari / Chrome iPhone soulignaient les onglets) ====== */
+  a.dsi-lien,a.dsi-lien:link,a.dsi-lien:visited,a.dsi-lien:hover,a.dsi-lien:active,a.dsi-lien *{text-decoration:none!important}
+  /* ====== TÉLÉPHONE / APPLI INSTALLÉE ====== */
+  @media (max-width: 768px) {
+    html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+    body{background:#F0F2F8;overscroll-behavior-y:none}
+    button,a,[role=button]{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+    /* Textes longs (mails, journaux, scripts) : retour à la ligne au lieu de déborder */
+    #root pre{white-space:pre-wrap;word-break:break-word}
+    .dsi-desc-html img{max-width:100%;height:auto}
+    /* Onglets du bas : un peu plus hauts, libellés lisibles */
+    .dsi-tab{height:58px;font-size:11px}
+    .dsi-tab:active .dsi-pill{background:rgba(201,168,76,.28)}
+    /* Panneau « Plus » : tuiles plus grandes au doigt */
+    .dsi-mtile{min-height:88px;font-size:12px}
+  }
 </style>
 </head>
 <body>
 <div id="root"></div>
 <script>
 // Version des fichiers JS : À CHANGER À CHAQUE DÉPLOIEMENT (évite qu'un navigateur garde un ancien fichier en cache)
-window.DSI_VERSION = "2026-12-08-appli-mobile";
+window.DSI_VERSION = "2026-12-08-mobile-ergonomie";
 // Ordre de chargement : core.js d'abord, puis les pages, app.js en dernier (async=false garde l'ordre)
 [
   "js/core.js",

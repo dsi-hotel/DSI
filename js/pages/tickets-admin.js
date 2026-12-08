@@ -116,6 +116,19 @@ function Page_tickets_admin(ctx) {
             const actifB = ticketFilter === "backup";
             const libFiltre = (filtres.find(f => f[0] === ticketFilter) || [null, null])[1] || (cartes.find(c => c.v === ticketFilter) || {}).lib;
             const libTickets = rechercheActive ? "Résultats de recherche" : (ticketFilter === "open" ? "Tickets ouverts" : (libFiltre || "Tickets"));
+            // (mobile, présentation A) pastilles compactes au lieu des gros compteurs
+            if (isMobile) return React.createElement('div', { style: { display: "flex", gap: 6, overflowX: "auto", whiteSpace: "nowrap", margin: "0 -16px", padding: "0 16px 2px", scrollbarWidth: "none" } },
+              cartes.map(c => {
+                const actif = ticketFilter === c.v;
+                const rouge = c.alerte && c.nb > 0;
+                return React.createElement('button', { key: c.v, "data-no-invert": rouge ? "1" : undefined, onClick: () => setTicketFilter(actif ? "open" : c.v),
+                  style: { flexShrink: 0, display: "inline-flex", alignItems: "center", gap: 6, height: 32, padding: "0 12px", borderRadius: 16, fontFamily: "inherit", fontSize: 13, fontWeight: 700, cursor: "pointer",
+                    border: "1px solid " + (actif ? (rouge ? "#C53030" : G) : (rouge ? "#F5C2C2" : "#E2E4EE")),
+                    background: actif ? (rouge ? "#FDE2E2" : "#F7F1DE") : (rouge ? "#FDECEC" : "white"),
+                    color: rouge ? "#B42318" : "#1A1A3E" } },
+                  React.createElement('span', { style: { display: "inline-flex", color: rouge ? "#B42318" : "#8A6D1F" } }, ico(c.d)),
+                  c.nb + " " + (c.v === "backup" ? "sauvegarde" + (c.nb > 1 ? "s" : "") : c.v === "notifications" ? "notification" + (c.nb > 1 ? "s" : "") : c.lib));
+              }));
             return React.createElement('div', { style: { display: "flex", alignItems: "stretch", gap: 14, flexWrap: isMobile ? "wrap" : "nowrap" } },
               // Gauche : Sheraton / Notifications en lignes discrètes cliquables
               React.createElement('div', { style: { flex: 1, minWidth: 0, display: "flex", flexDirection: "column", justifyContent: "center", gap: 4 } },
@@ -149,23 +162,28 @@ function Page_tickets_admin(ctx) {
           })(),
           // Filtres + recherche + actions
           React.createElement('div', { style: { display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" } },
-            filtres.map(([v, lbl]) => React.createElement('button', { key: v, onClick: () => setTicketFilter(v), style: { padding: "6px 14px", border: "1px solid " + (ticketFilter === v ? G : "#DDE0EA"), background: ticketFilter === v ? "#F7F1DE" : "white", color: ticketFilter === v ? "#6E5815" : "#444", borderRadius: 18, fontSize: 12.5, cursor: "pointer", fontWeight: ticketFilter === v ? 600 : 400, fontFamily: "inherit" } }, lbl)),
-          React.createElement('div', { style: { flex: "1 1 260px", position: "relative", minWidth: 200 } },
+            isMobile && React.createElement('div', { style: { display: "flex", gap: 6, overflowX: "auto", whiteSpace: "nowrap", width: "calc(100% + 32px)", margin: "0 -16px", padding: "0 16px", scrollbarWidth: "none" } },
+              filtres.map(([v, lbl]) => React.createElement('button', { key: v, onClick: () => setTicketFilter(v), style: { flexShrink: 0, height: 36, padding: "0 14px", border: "1px solid " + (ticketFilter === v ? G : "#DDE0EA"), background: ticketFilter === v ? "#F7F1DE" : "white", color: ticketFilter === v ? "#6E5815" : "#1A1A3E", borderRadius: 18, fontSize: 13.5, cursor: "pointer", fontWeight: 600, fontFamily: "inherit" } }, lbl))),
+            !isMobile && filtres.map(([v, lbl]) => React.createElement('button', { key: v, onClick: () => setTicketFilter(v), style: { padding: "6px 14px", border: "1px solid " + (ticketFilter === v ? G : "#DDE0EA"), background: ticketFilter === v ? "#F7F1DE" : "white", color: ticketFilter === v ? "#6E5815" : "#444", borderRadius: 18, fontSize: 12.5, cursor: "pointer", fontWeight: ticketFilter === v ? 600 : 400, fontFamily: "inherit" } }, lbl)),
+          React.createElement('div', { style: { flex: isMobile ? "1 1 0" : "1 1 260px", position: "relative", minWidth: isMobile ? 0 : 200 } },
             React.createElement('span', { style: { position: "absolute", left: 11, top: "50%", transform: "translateY(-50%)", fontSize: 13, color: "#AAA", pointerEvents: "none" } }, "🔍"),
             React.createElement('input', {
               type: "text",
               value: ticketSearch,
               onChange: e => setTicketSearch(e.target.value),
-              placeholder: "Rechercher un ticket (objet, contact, hôtel, message)…",
-              style: { width: "100%", padding: "7px 32px 7px 32px", border: "1px solid #DDD", borderRadius: 20, fontSize: 12.5, outline: "none", boxSizing: "border-box", fontFamily: "inherit" }
+              placeholder: isMobile ? "Rechercher (hôtel, objet, contact…)" : "Rechercher un ticket (objet, contact, hôtel, message)…",
+              style: { width: "100%", padding: isMobile ? "10px 34px 10px 34px" : "7px 32px 7px 32px", border: "1px solid #DDD", borderRadius: 20, fontSize: 12.5, outline: "none", boxSizing: "border-box", fontFamily: "inherit" }
             }),
             ticketSearch && React.createElement('button', { onClick: () => setTicketSearch(""), title: "Effacer", style: { position: "absolute", right: 8, top: "50%", transform: "translateY(-50%)", border: "none", background: "none", color: "#999", fontSize: 15, cursor: "pointer", lineHeight: 1, padding: 2 } }, "✕")
           ),
             mergeMode && React.createElement('button', { onClick: () => { setMergeMode(false); setMergeSel([]); }, style: { padding: "0 12px", height: 34, border: "1px solid " + G, background: "#F7F1DE", color: "#6E5815", borderRadius: 8, fontSize: 12.5, cursor: "pointer", fontWeight: 600, fontFamily: "inherit" } }, "✕ Annuler la fusion"),
             closeMode && React.createElement('button', { onClick: () => { setCloseMode(false); setCloseSel([]); }, style: { padding: "0 12px", height: 34, border: "1px solid #E53E3E", background: "#FFF5F5", color: "#C53030", borderRadius: 8, fontSize: 12.5, cursor: "pointer", fontWeight: 600, fontFamily: "inherit" } }, "✕ Annuler la fermeture"),
-            React.createElement('button', { onClick: ouvrirTicketTelephone, title: "Enregistrer un appel reçu au support", style: { padding: "0 14px", height: 34, border: "none", background: SB, color: "white", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap" } }, "+ Ticket téléphone"),
+            isMobile
+              // (mobile) bouton flottant au-dessus des onglets
+              ? React.createElement('button', { onClick: ouvrirTicketTelephone, title: "Enregistrer un appel reçu au support", style: { position: "fixed", right: 16, bottom: "calc(84px + env(safe-area-inset-bottom))", zIndex: 30, height: 48, padding: "0 18px", border: "none", background: G, color: "#1A1A3E", borderRadius: 24, fontSize: 14, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap", boxShadow: "0 6px 16px rgba(15,15,36,.3)" } }, "+ Téléphone")
+              : React.createElement('button', { onClick: ouvrirTicketTelephone, title: "Enregistrer un appel reçu au support", style: { padding: "0 14px", height: 34, border: "none", background: SB, color: "white", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap" } }, "+ Ticket téléphone"),
             React.createElement('div', { style: { position: "relative" } },
-              React.createElement('button', { onClick: () => setTkMenu(m => !m), "aria-label": "Autres actions", title: "Autres actions", style: { width: 34, height: 34, display: "flex", alignItems: "center", justifyContent: "center", border: "1px solid " + (tkMenu ? G : "#DDE0EA"), background: "white", color: "#555", borderRadius: 8, cursor: "pointer", fontSize: 16, fontWeight: 700, lineHeight: 1, paddingBottom: 6 } }, "…"),
+              React.createElement('button', { onClick: () => setTkMenu(m => !m), "aria-label": "Autres actions", title: "Autres actions", style: { width: isMobile ? 42 : 34, height: isMobile ? 42 : 34, display: "flex", alignItems: "center", justifyContent: "center", border: "1px solid " + (tkMenu ? G : "#DDE0EA"), background: "white", color: "#555", borderRadius: 8, cursor: "pointer", fontSize: 16, fontWeight: 700, lineHeight: 1, paddingBottom: 6 } }, "…"),
               tkMenu && React.createElement('div', { onClick: () => setTkMenu(false), style: { position: "fixed", inset: 0, zIndex: 44 } }),
               tkMenu && React.createElement('div', { style: { position: "absolute", top: "calc(100% + 6px)", right: 0, zIndex: 45, minWidth: 220, background: "white", border: "1px solid #E2E4EE", borderRadius: 10, boxShadow: "0 12px 32px rgba(15,15,36,.18)", padding: 5 } },
                 itemMenu("🔄 Actualiser", loadTickets),
@@ -229,7 +247,10 @@ function Page_tickets_admin(ctx) {
         React.createElement('span', { style: { width: 70, textAlign: "center", flexShrink: 0 } }, "Priorité"),
         React.createElement('span', { style: { width: 100, textAlign: "right", flexShrink: 0 } }, "Date")
       ),
-      React.createElement('div', { style: { display: "flex", flexDirection: "column", gap: tableView ? 3 : 10 } },
+      isMobile && !ticketsLoading && list.length > 0 && React.createElement('div', { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", padding: "0 4px 6px" } },
+        React.createElement('span', { style: { fontSize: 12, fontWeight: 700, color: "#6B7090", textTransform: "uppercase", letterSpacing: ".06em" } }, list.length + " ticket" + (list.length > 1 ? "s" : "")),
+        React.createElement('span', { style: { fontSize: 12, color: "#6B7090" } }, "Plus récents en haut")),
+      React.createElement('div', { style: isMobile ? { display: "flex", flexDirection: "column", gap: 0, background: "white", borderRadius: 14, overflow: "hidden", border: "1px solid #E8E8F0" } : { display: "flex", flexDirection: "column", gap: tableView ? 3 : 10 } },
         hoverTk && (() => {
           const rep = dernierMessageTicket(hoverTk.id);
           // Position : à droite du curseur, en évitant de sortir de l'écran par le bas.
@@ -268,10 +289,10 @@ function Page_tickets_admin(ctx) {
           // Alertes automatiques (sauvegardes, Sophos, Microsoft 365) : ligne normale, repérées par le 🔴 en tête d'objet
           const bgLigne = t.prestataire ? prestaColor(t.prestataire) + "0E" : "white";
           const bordLigne = t.prestataire ? "1px solid " + prestaColor(t.prestataire) + "44" : "1px solid #E8E8F0";
-          return React.createElement('div', { key: t.id, style: { background: bgLigne, borderRadius: 10, border: bordLigne, overflow: "hidden" } },
+          return React.createElement('div', { key: t.id, style: isMobile ? { background: bgLigne, borderBottom: "1px solid #EEF0F5" } : { background: bgLigne, borderRadius: 10, border: bordLigne, overflow: "hidden" } },
             // Ligne = lien vers le ticket (hors fusion / fermeture groupée) : clic droit « Ouvrir dans un nouvel onglet »,
             // clic molette ou Ctrl+clic ouvrent un nouvel onglet ; un clic normal déplie le ticket ici.
-            React.createElement((t.reference && !closeMode && !mergeMode) ? 'a' : 'div', { href: (t.reference && !closeMode && !mergeMode) ? lienTicket(t.reference) : undefined, title: (t.reference && !closeMode && !mergeMode && !tableView) ? "Clic droit : ouvrir ce ticket dans un nouvel onglet" : undefined, onClick: (e) => { if (t.reference && !closeMode && !mergeMode) { if (clicNouvelOnglet(e)) return; e.preventDefault(); } closeMode ? toggleCloseSel(t.id) : (mergeMode ? toggleMergeSel(t.id) : toggleTicket(t.id)); }, onMouseEnter: tableView ? (e) => onRowEnter(t, e) : undefined, onMouseMove: tableView ? onRowMove : undefined, onMouseLeave: tableView ? onRowLeave : undefined, style: { textDecoration: "none", color: "inherit", padding: tableView ? "9px 14px" : "13px 16px", cursor: "pointer", display: "flex", alignItems: "center", gap: 12, minHeight: tableView ? 0 : 74, boxSizing: "border-box", background: (mergeMode && mergeSel.includes(t.id)) ? G + "10" : ((closeMode && closeSel.includes(t.id)) ? "#FFF5F5" : "transparent") } },
+            React.createElement((t.reference && !closeMode && !mergeMode) ? 'a' : 'div', { href: (t.reference && !closeMode && !mergeMode) ? lienTicket(t.reference) : undefined, title: (t.reference && !closeMode && !mergeMode && !tableView) ? "Clic droit : ouvrir ce ticket dans un nouvel onglet" : undefined, onClick: (e) => { if (t.reference && !closeMode && !mergeMode) { if (clicNouvelOnglet(e)) return; e.preventDefault(); } closeMode ? toggleCloseSel(t.id) : (mergeMode ? toggleMergeSel(t.id) : toggleTicket(t.id)); }, onMouseEnter: tableView ? (e) => onRowEnter(t, e) : undefined, onMouseMove: tableView ? onRowMove : undefined, onMouseLeave: tableView ? onRowLeave : undefined, style: { textDecoration: "none", color: "inherit", padding: tableView ? "9px 14px" : (isMobile ? "11px 12px" : "13px 16px"), cursor: "pointer", display: "flex", alignItems: isMobile ? "flex-start" : "center", gap: isMobile ? 10 : 12, minHeight: (tableView || isMobile) ? 0 : 74, boxSizing: "border-box", background: (mergeMode && mergeSel.includes(t.id)) ? G + "10" : ((closeMode && closeSel.includes(t.id)) ? "#FFF5F5" : "transparent") } },
               mergeMode && React.createElement('input', { type: "checkbox", checked: mergeSel.includes(t.id), onChange: () => toggleMergeSel(t.id), onClick: (e) => e.stopPropagation(), style: { width: 18, height: 18, cursor: "pointer" } }),
               closeMode && React.createElement('input', { type: "checkbox", checked: closeSel.includes(t.id), onChange: () => toggleCloseSel(t.id), onClick: (e) => e.stopPropagation(), style: { width: 18, height: 18, cursor: "pointer", accentColor: "#E53E3E" } }),
               tableView
@@ -298,6 +319,33 @@ function Page_tickets_admin(ctx) {
                     React.createElement('span', { style: { width: 70, textAlign: "center", fontSize: 10, fontWeight: 600, color: prioColor(t.priority), flexShrink: 0 } }, t.priority),
                     React.createElement('span', { style: { width: 100, textAlign: "right", fontSize: 10, color: "#AAA", flexShrink: 0 } }, new Date(t.created_at).toLocaleDateString("fr-FR") + " " + new Date(t.created_at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }))
                   )
+                : isMobile ? (() => {
+                    // (mobile, présentation A) ligne compacte : pastille priorité, hôtel + heure, objet, état + contact
+                    const d = new Date(t.created_at);
+                    const auj = new Date(); auj.setHours(0, 0, 0, 0);
+                    const nbJ = Math.floor((auj - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 86400000);
+                    const quand = nbJ <= 0 ? d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" }) : (nbJ === 1 ? "hier" : nbJ + " j");
+                    const stm = ticketState[t.id];
+                    const kind = t.status !== "closed" && stm && stm.kind;
+                    const retard = kind && stm.since && (Date.now() - new Date(stm.since).getTime() > SLA_MS);
+                    const infos = [t.contact_name, t.assigned_to ? nomTechnicien(t.assigned_to) : null, t.source === "email" ? "Email" : estTicketTelephone(t) ? "Téléphone" : "Formulaire"].filter(Boolean).join(" · ");
+                    return React.createElement(React.Fragment, null,
+                      React.createElement('span', { title: "Priorité " + (t.priority || ""), style: { width: 10, height: 10, borderRadius: 5, marginTop: 5, flexShrink: 0, background: prioColor(t.priority) } }),
+                      React.createElement('div', { style: { flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 } },
+                        React.createElement('div', { style: { display: "flex", alignItems: "baseline", gap: 8 } },
+                          React.createElement('span', { style: { flex: 1, minWidth: 0, fontWeight: 700, fontSize: 14.5, color: t.hotel_id ? "#1a1a3e" : "#DD6B20", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, hotelLabel),
+                          React.createElement('span', { style: { flexShrink: 0, fontSize: 12, fontWeight: 600, color: retard ? "#C53030" : "#6B7090" } }, quand)),
+                        React.createElement('div', { style: { fontSize: 13.5, color: "#1F2340", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, t.subject || t.message || "(sans objet)"),
+                        React.createElement('div', { style: { display: "flex", alignItems: "center", gap: 6, minWidth: 0, fontSize: 12, color: "#6B7090", whiteSpace: "nowrap", overflow: "hidden" } },
+                          kind && React.createElement('span', { style: { flexShrink: 0, fontWeight: 700, color: kind === "new" ? "#2B6CB0" : "#C05621" } }, "● " + (kind === "new" ? "Nouveau" : "Réponse")),
+                          retard && React.createElement('span', { style: { flexShrink: 0, fontWeight: 700, color: "#C53030" } }, "En retard"),
+                          t.en_attente && React.createElement('span', { style: { flexShrink: 0, fontWeight: 600, color: "#854F0B" } }, "En cours"),
+                          t.prestataire && React.createElement('span', { style: { flexShrink: 0, fontWeight: 600, color: prestaColor(t.prestataire) } }, t.prestataire),
+                          React.createElement('span', { style: { minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" } }, infos)
+                        )
+                      )
+                    );
+                  })()
                 : React.createElement('div', { style: { flex: 1, minWidth: 0 } },
                     React.createElement('div', { style: { display: "flex", alignItems: "center", gap: 8, marginBottom: 4, flexWrap: "wrap" } },
                       React.createElement('span', { style: { fontWeight: 600, fontSize: 13, color: t.hotel_id ? "#1a1a3e" : "#DD6B20" } }, hotelLabel),
@@ -314,7 +362,7 @@ function Page_tickets_admin(ctx) {
                     React.createElement('div', { style: { fontSize: 12, color: "#555", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, (t.contact_name || "?") + " — " + (t.message || "")),
                     React.createElement('div', { style: { fontSize: 10, color: "#AAA", marginTop: 3 } }, new Date(t.created_at).toLocaleString("fr-FR"))
                   ),
-              !tableView && React.createElement('span', { style: { fontSize: 12, color: "#AAA" } }, isOpen ? "▲" : "▼")
+              !tableView && !isMobile && React.createElement('span', { style: { fontSize: 12, color: "#AAA" } }, isOpen ? "▲" : "▼")
             ),
             isOpen && React.createElement('div', { style: { borderTop: "1px solid #F0F0F8", padding: 16, background: "#FAFAFC" } },
               // Barre d'actions du ticket (option B) : hôtel à gauche, actions fréquentes à droite, le reste dans « … »

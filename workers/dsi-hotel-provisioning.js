@@ -382,10 +382,23 @@ async function contexteTicket(env, ticketId) {
   const { source, form } = lireFormulaire(ticket);
 
   let tenant = null;
+  let domainesHotel = [];
   if (ticket.hotel_id) {
-    const tn = await sbGet(env, `m365_tenants?hotel_id=eq.${encodeURIComponent(ticket.hotel_id)}&select=tenant_id,nom,actif,provisioning_actif`);
-    const liste = Array.isArray(tn.data) ? tn.data : [];
-    tenant = liste.find(x => x.provisioning_actif) || liste[0] || null;
+    const hid = encodeURIComponent(ticket.hotel_id);
+    // 1) Tenant partagé (m365_tenant_hotels) : l'hôtel fait partie d'un tenant commun à plusieurs établissements (ex. tenant DSI Hotel)
+    const th = await sbGet(env, `m365_tenant_hotels?hotel_id=eq.${hid}&select=tenant_id,domaines`);
+    const part = Array.isArray(th.data) && th.data[0];
+    if (part && part.tenant_id) {
+      domainesHotel = (part.domaines || []).map(d => String(d || "").toLowerCase().trim()).filter(Boolean);
+      const tp = await sbGet(env, `m365_tenants?tenant_id=eq.${encodeURIComponent(part.tenant_id)}&select=tenant_id,nom,actif,provisioning_actif`);
+      tenant = (Array.isArray(tp.data) && tp.data[0]) || null;
+    }
+    // 2) Sinon : tenant dont l'hôtel est l'établissement principal
+    if (!tenant) {
+      const tn = await sbGet(env, `m365_tenants?hotel_id=eq.${hid}&select=tenant_id,nom,actif,provisioning_actif`);
+      const liste = Array.isArray(tn.data) ? tn.data : [];
+      tenant = liste.find(x => x.provisioning_actif) || liste[0] || null;
+    }
   }
   const v = await sbGet(env, `ticket_validations?ticket_id=eq.${id}&select=status,validated_at,validateur_email&order=created_at.desc&limit=1`);
   const validation = (Array.isArray(v.data) && v.data[0]) || null;
@@ -402,7 +415,15 @@ async function contexteTicket(env, ticketId) {
   else if (!tenant) blocages.push("Aucun tenant Microsoft 365 n'est rattaché à cet établissement (Pilotage → Sécurité Microsoft → Établissements).");
   else if (!tenant.provisioning_actif) blocages.push("La création de comptes n'est pas activée pour cet établissement (Pilotage → Sécurité Microsoft → Établissements).");
 
-  return { ticket, form, source, tenant, validation, existant, blocages, reprise };
+  return { ticket, form, source, tenant, validation, existant, blocages, reprise, domainesHotel };
+}
+
+// Tenant partagé : les domaines de l'hôtel (m365_tenant_hotels.domaines) passent en tête, donc proposés par défaut
+function trierDomainesHotel(domaines, domainesHotel) {
+  const liste = Array.isArray(domaines) ? domaines.slice() : [];
+  if (!domainesHotel || !domainesHotel.length) return liste;
+  const rang = (d) => { const i = domainesHotel.indexOf(d.nom); return i < 0 ? 999 : i; };
+  return liste.sort((a, b) => rang(a) - rang(b));
 }
 
 // Licence retenue pour cet hôtel lors d'une précédente création (provisioning_memo)
@@ -431,7 +452,7 @@ async function routeInfos(env, body) {
     reponse.reprise = true;
     try {
       const org = await lireOrganisation(env, tenant.tenant_id);
-      reponse.domaines = org.domaines; reponse.hybride = org.hybride;
+      reponse.domaines = trierDomainesHotel(org.domaines, ctx.domainesHotel); reponse.hybride = org.hybride;
       const ancien = String(form.ancienMail || "").toLowerCase().trim();
       const u = ancien ? await trouverUtilisateur(env, tenant.tenant_id, ancien) : null;
       reponse.ancienCompte = u ? { upn: u.userPrincipalName, nom: u.displayName, synchro: !!u.onPremisesSyncEnabled, actif: u.accountEnabled !== false } : null;
@@ -442,7 +463,7 @@ async function routeInfos(env, body) {
   try {
     const tid = tenant.tenant_id;
     const [org, licences, groupes, licMemo] = await Promise.all([lireOrganisation(env, tid), lireLicences(env, tid), lireGroupes(env, tid), licenceMemorisee(env, ticket.hotel_id)]);
-    reponse.domaines = org.domaines;
+    reponse.domaines = trierDomainesHotel(org.domaines, ctx.domainesHotel);
     reponse.hybride = org.hybride;
     reponse.licences = licences;
     reponse.groupes = groupes;
@@ -459,7 +480,7 @@ async function routeInfos(env, body) {
     } else if (demande) local = normaliserLocal(demande);
     const n = decouperNom(form.nom, local);
     if (!local) local = normaliserLocal([n.prenom, n.nom].filter(Boolean).join("."));
-    if (!domaine) domaine = (org.domaines[0] && org.domaines[0].nom) || "";
+    if (!domaine) domaine = (reponse.domaines[0] && reponse.domaines[0].nom) || "";
     // Licence proposée : celle retenue pour l'hôtel la dernière fois, si elle existe encore (le technicien peut la changer)
     const licProposee = licMemorisee(licences, licMemo);
     reponse.proposition = {

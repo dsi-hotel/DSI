@@ -1043,6 +1043,7 @@ async function analyser(env, dossier, options) {
       pcs_cites_dans_le_ticket: ninja.postes_cites.map(p => ({ hostname: p.hostname, en_ligne: p.en_ligne, dernier_utilisateur: p.utilisateur })),
       postes_de_l_hotel: ninja.postes.slice(0, 40).map(p => ({ hostname: p.hostname, en_ligne: p.en_ligne, dernier_utilisateur: p.utilisateur })),
       etat_du_pc: ninja.diagnostic,
+      serveurs_de_l_hotel: (ninja.serveurs || []).slice(0, 30).map(x => ({ hostname: x.hostname, nom_ninjaone: x.nom, en_ligne: x.en_ligne })),
     },
     resultats_scripts: resultatsScripts,
     microsoft365: microsoft365Public(microsoft365) || "non consulté (pas de tenant Microsoft 365 raccordé, ou ticket sans rapport avec un compte Microsoft 365)",

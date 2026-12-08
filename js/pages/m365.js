@@ -17,7 +17,10 @@ function Page_m365(ctx) {
     const nomHotelM = (id) => { const h = hotels.find(x => x.id === id); return h ? h.name : null; };
     const nomTenant = (id) => { const t = tenantDe(id); if (!t) return "Tenant inconnu"; if ((msPartages || []).some(p => p.tenant_id === id)) return t.nom || "Tenant partagé"; return nomHotelM(t.hotel_id) || t.nom; };
     const estOuverte = (a) => a.statut !== "resolved";
-    const enErreur = (t) => t.actif && t.derniere_erreur && !/^Plus de/.test(t.derniere_erreur);
+    // « Account is not provisioned » (Graph 403 sur /security/alerts_v2) : le tenant n'a pas de produit Defender,
+    // l'API des alertes n'existe pas chez lui. Ce n'est pas une panne : affiché en information (jaune), pas en erreur.
+    const sansApiAlertes = (t) => /Account is not provisioned/i.test(String(t.derniere_erreur || ""));
+    const enErreur = (t) => t.actif && t.derniere_erreur && !/^Plus de/.test(t.derniere_erreur) && !sansApiAlertes(t);
     const actifsT = msTenants.filter(t => t.actif);
     const idsActifs = new Set(actifsT.map(t => t.tenant_id));
     const ouv = msAlertes.filter(a => estOuverte(a) && idsActifs.has(a.tenant_id));
@@ -188,7 +191,9 @@ function Page_m365(ctx) {
               err && (c.principal || !partage
                 ? React.createElement('div', { style: { marginTop: 7, fontSize: 12, color: "#C53030", background: "#FDECEC", border: "1px solid #F5B5B5", borderRadius: 7, padding: "6px 9px", wordBreak: "break-word" } }, "⚠️ " + t.derniere_erreur)
                 : React.createElement('div', { title: t.derniere_erreur, style: { marginTop: 7, fontSize: 12, color: "#C53030", background: "#FDECEC", border: "1px solid #F5B5B5", borderRadius: 7, padding: "6px 9px" } }, "⚠️ Erreur de synchronisation sur le tenant partagé — détail sur la carte « " + nomPrincipal + " »")),
-              t.defender === false && React.createElement('div', { style: { marginTop: 7, fontSize: 12, color: "#8A6D1F", background: "#FFFBEB", border: "1px solid #F0D98A", borderRadius: 7, padding: "6px 9px" } }, "Pas de licence Defender pour Office 365 (Business Premium ou Defender P1/P2) : seules les alertes de base remontent."),
+              sansApiAlertes(t)
+                ? React.createElement('div', { title: t.derniere_erreur, style: { marginTop: 7, fontSize: 12, color: "#8A6D1F", background: "#FFFBEB", border: "1px solid #F0D98A", borderRadius: 7, padding: "6px 9px" } }, "ℹ️ Pas d'alertes de sécurité Microsoft sur ce tenant : aucune licence Defender (Microsoft 365 Business Premium ou Defender pour Office 365 P1/P2), Microsoft n'y active pas l'API des alertes. Licences, création de comptes et blocage d'expéditeurs fonctionnent normalement.")
+                : t.defender === false && React.createElement('div', { style: { marginTop: 7, fontSize: 12, color: "#8A6D1F", background: "#FFFBEB", border: "1px solid #F0D98A", borderRadius: 7, padding: "6px 9px" } }, "Pas de licence Defender pour Office 365 (Business Premium ou Defender P1/P2) : seules les alertes de base remontent."),
               React.createElement('div', { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 8 } },
                 c.estTenant && React.createElement('span', { style: { fontSize: 12, color: "#666" } }, "Alertes non réparties →"),
                 c.principal && React.createElement('select', { value: t.hotel_id || "", onChange: e => msMajTenant(t.tenant_id, { hotel_id: e.target.value || null }, "✅ Rattachement enregistré pour « " + t.nom + " »."), title: partage ? "Établissement qui reçoit les alertes du tenant non réparties par domaine (ex. comptes @dsihotel.fr)" : undefined, style: { padding: "5px 8px", border: "1px solid #DDD", borderRadius: 7, fontSize: 12, maxWidth: 260 } },

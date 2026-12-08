@@ -439,6 +439,11 @@ const lienPage = (p, id) => {
 const lienTicket = (ref) => window.location.pathname + "?ticket=" + encodeURIComponent(ref || "");
 // Ctrl / Cmd / Maj + clic : on laisse le navigateur ouvrir le lien dans un nouvel onglet ou une nouvelle fenêtre
 const clicNouvelOnglet = (e) => !!(e && (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || (e.button !== undefined && e.button !== 0)));
+// Portail ouvert depuis l'icône de l'appli (écran d'accueil du téléphone) : on arrive directement sur les tickets
+const APPLI_INSTALLEE = (() => {
+  try { return (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || window.navigator.standalone === true; }
+  catch (e) { return false; }
+})();
 // Page et identifiant demandés dans l'adresse à l'ouverture de l'onglet
 const PAGE_URL_INITIALE = (() => {
   try { const q = new URLSearchParams(window.location.search); const p = q.get("page"); return p ? { page: p, id: q.get("id") || null } : null; }

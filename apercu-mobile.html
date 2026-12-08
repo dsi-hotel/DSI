@@ -119,13 +119,13 @@
 <div style="position:fixed;top:0;left:50%;transform:translateX(-50%);z-index:99;background:#C9A84C;color:#1a1a3e;font:700 10px system-ui,sans-serif;letter-spacing:.06em;padding:2px 10px;border-radius:0 0 8px 8px;pointer-events:none">APERÇU MOBILE</div>
 <script>
 // Version des fichiers JS : À CHANGER À CHAQUE DÉPLOIEMENT (évite qu'un navigateur garde un ancien fichier en cache)
-window.DSI_VERSION = "2026-12-08-apercu-ticket";
+window.DSI_VERSION = "2026-12-08-ticket-mobile-appli";
 // Ordre de chargement : core.js d'abord, puis les pages, app.js en dernier (async=false garde l'ordre)
 [
   "js/core.js",
   "js/pages/capex.js",
   "js/pages/suppr-ticket.js",
-  "js/apercu/accueil.js",
+  "js/pages/accueil.js",
   "js/pages/client-admin.js",
   "js/pages/admins.js",
   "js/pages/login-logs.js",
@@ -136,7 +136,7 @@ window.DSI_VERSION = "2026-12-08-apercu-ticket";
   "js/pages/proc-detail.js",
   "js/pages/templates.js",
   "js/pages/contact.js",
-  "js/apercu/tickets-admin.js",
+  "js/pages/tickets-admin.js",
   "js/pages/tickets-client.js",
   "js/pages/docs-techniques.js",
   "js/pages/mon-installation.js",
@@ -160,7 +160,7 @@ window.DSI_VERSION = "2026-12-08-apercu-ticket";
   "js/pages/rapports.js",
   "js/pages/reponses-types.js",
   "js/pages/aide-interne.js",
-  "js/apercu/app.js"
+  "js/app.js"
 ].forEach(function (f) {
   var s = document.createElement("script");
   s.src = f + "?v=" + window.DSI_VERSION;

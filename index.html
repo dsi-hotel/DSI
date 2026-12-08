@@ -106,6 +106,11 @@
     .dsi-tab:active .dsi-pill{background:rgba(201,168,76,.28)}
     /* Panneau « Plus » : tuiles plus grandes au doigt */
     .dsi-mtile{min-height:88px;font-size:12px}
+    /* Détail d'un ticket : bloc « Détails du ticket » (libellé à gauche, choix à droite) */
+    .dsi-tk-det > span[style*="width: 1px"], .dsi-tk-det > button{display:none}
+    .dsi-tk-det > select{width:100%;height:42px;box-sizing:border-box}
+    .dsi-tk-det > span[title], .dsi-tk-det > label, .dsi-tk-det > input[type=date]{grid-column:1/-1}
+    details > summary::-webkit-details-marker{display:none}
   }
 </style>
 </head>
@@ -113,7 +118,7 @@
 <div id="root"></div>
 <script>
 // Version des fichiers JS : À CHANGER À CHAQUE DÉPLOIEMENT (évite qu'un navigateur garde un ancien fichier en cache)
-window.DSI_VERSION = "2026-12-08-tickets-mobile";
+window.DSI_VERSION = "2026-12-08-ticket-mobile-appli";
 // Ordre de chargement : core.js d'abord, puis les pages, app.js en dernier (async=false garde l'ordre)
 [
   "js/core.js",

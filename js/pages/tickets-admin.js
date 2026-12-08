@@ -247,7 +247,7 @@ function Page_tickets_admin(ctx) {
         React.createElement('span', { style: { width: 70, textAlign: "center", flexShrink: 0 } }, "Priorité"),
         React.createElement('span', { style: { width: 100, textAlign: "right", flexShrink: 0 } }, "Date")
       ),
-      isMobile && !ticketsLoading && list.length > 0 && React.createElement('div', { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", padding: "0 4px 6px" } },
+      isMobile && !openTicketId && !ticketsLoading && list.length > 0 && React.createElement('div', { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", padding: "0 4px 6px" } },
         React.createElement('span', { style: { fontSize: 12, fontWeight: 700, color: "#6B7090", textTransform: "uppercase", letterSpacing: ".06em" } }, list.length + " ticket" + (list.length > 1 ? "s" : "")),
         React.createElement('span', { style: { fontSize: 12, color: "#6B7090" } }, "Plus récents en haut")),
       React.createElement('div', { style: isMobile ? { display: "flex", flexDirection: "column", gap: 0, background: "white", borderRadius: 14, overflow: "hidden", border: "1px solid #E8E8F0" } : { display: "flex", flexDirection: "column", gap: tableView ? 3 : 10 } },
@@ -384,6 +384,42 @@ function Page_tickets_admin(ctx) {
                 const peutRepFermer = isOpen && (replyText.trim() || /<img/i.test(replyHtml));
                 const bt = (lib, onClick, extra) => React.createElement('button', { type: "button", onClick, disabled: extra && extra.disabled, title: (extra && extra.title) || "",
                   style: { padding: "0 12px", height: 32, background: (extra && extra.bg) || "white", border: "1px solid " + ((extra && extra.bord) || "#DDE0EA"), color: (extra && extra.col) || "#444", borderRadius: 8, fontSize: 12.5, cursor: "pointer", fontWeight: (extra && extra.gras) ? 600 : 400, whiteSpace: "nowrap", fontFamily: "inherit", opacity: (extra && extra.disabled) ? 0.6 : 1 } }, lib);
+                const actionsMenu = [
+                    !ferme && { lib: "Répondre et fermer", fn: () => replyAndClose(t), disabled: replyBusy || !peutRepFermer, title: peutRepFermer ? "" : "Écrivez d'abord une réponse" },
+                    !ferme && { lib: "Fermer sans notifier", fn: () => closeTicket(t, false), disabled: replyBusy },
+                    isAdmin && "sep",
+                    isAdmin && { lib: "🔓 Déverrouiller AD", fn: () => ouvrirDeverrouillageAd(t), title: "Déverrouiller (ou diagnostiquer) un compte Windows dans l'Active Directory de l'hôtel, via NinjaOne" },
+                    isAdmin && { lib: "🚫 Bloquer l'expéditeur", fn: () => ouvrirBlocage(t), rouge: true, title: "Bloquer l'expéditeur d'un email frauduleux dans Microsoft 365 (Defender)" }
+                  ];
+                if (isMobile) {
+                  // (mobile) hôtel sur toute la largeur, 2 gros boutons, actions secondaires en petite grille
+                  const gros = (lib, onClick, st) => React.createElement('button', { type: "button", onClick, disabled: replyBusy, style: Object.assign({ height: 46, borderRadius: 12, fontSize: 14.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit", opacity: replyBusy ? 0.6 : 1 }, st) }, lib);
+                  const petit = (lib, onClick, st) => React.createElement('button', { type: "button", onClick, style: Object.assign({ height: 40, borderRadius: 10, border: "1px solid #DDE0EA", background: "white", color: "#1A1A3E", fontSize: 12.5, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", padding: "0 6px" }, st) }, lib);
+                  const allerReponse = () => { const z = document.getElementById("dsi-rep-" + t.id); if (z) { z.scrollIntoView({ behavior: "smooth", block: "center" }); const ed = z.querySelector("[contenteditable]"); if (ed) setTimeout(() => ed.focus(), 350); } };
+                  return React.createElement('div', { style: { display: "flex", flexDirection: "column", gap: 10, marginBottom: 14 } },
+                    React.createElement('div', { style: { display: "flex", alignItems: "center", gap: 8 } },
+                      React.createElement('select', { value: t.hotel_id || "", onChange: onChangeHotel, "aria-label": "Hôtel du ticket",
+                        style: { flex: 1, minWidth: 0, height: 44, padding: "0 10px", border: "1px solid " + (hAssigne ? "#DDE0EA" : "#F6AD55"), background: hAssigne ? "white" : "#FFFAF0", borderRadius: 10, fontWeight: 600, color: "#1a1a3e", fontFamily: "inherit" } },
+                        !t.hotel_id && React.createElement('option', { value: "" }, "⚠️ Assigner à un hôtel…"),
+                        (t.hotel_id && !hAssigne) && React.createElement('option', { value: t.hotel_id }, "Hôtel inconnu"),
+                        hotels.slice().sort((a, b) => String(a.name).localeCompare(String(b.name))).map(hh => React.createElement('option', { key: hh.id, value: hh.id }, hh.name))
+                      ),
+                      t.hotel_auto && React.createElement('span', { title: "Hôtel trouvé automatiquement à la réception du mail : " + t.hotel_auto, style: { flexShrink: 0, fontSize: 11, fontWeight: 600, color: "#276749", background: "#E9F6EE", border: "1px solid #B7E0C6", padding: "2px 8px", borderRadius: 10 } }, "auto")
+                    ),
+                    ferme
+                      ? gros("Rouvrir le ticket", () => setTicketStatus(t, "open"), { border: "1px solid " + G, background: "white", color: G2 })
+                      : React.createElement('div', { style: { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 } },
+                          gros(replyBusy ? "Envoi…" : "Répondre", () => { if (replyText.trim() || /<img/i.test(replyHtml)) sendReply(t); else allerReponse(); }, { border: "none", background: G, color: "#111" }),
+                          gros("Fermer + notifier", () => closeTicket(t, true), { border: "1px solid #9AE6B4", background: "#F0FFF4", color: "#276749" })
+                        ),
+                    React.createElement('div', { style: { display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr)) 44px", gap: 6 } },
+                      petit(noteSaved[t.id] ? "Remarque •" : "Remarque", () => ouvrirNote(t), { background: noteOpenId === t.id ? "#FEF3C7" : "white", borderColor: noteSaved[t.id] ? "#F0B429" : "#DDE0EA", color: noteSaved[t.id] ? "#B7791F" : "#1A1A3E" }),
+                      ferme ? React.createElement('span', null) : petit("Faire suivre", () => { setFwdTicket(t); setFwdEmail(""); setFwdNote(""); setFwdMsg(""); }),
+                      isAdmin ? petit("✨ Agent", () => ouvrirAgent(t), { color: "#6B46C1", borderColor: "#D6BCFA" }) : React.createElement('span', null),
+                      menuActionsTicket("haut-" + t.id, actionsMenu.concat((t.reference && validations[t.reference] && validations[t.reference].status === "validated") ? ["sep", { lib: "📄 Attestation (PDF)", fn: () => genererAttestation(t) }] : []), false)
+                    )
+                  );
+                }
                 return React.createElement('div', { style: { display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 14, padding: "10px 12px", background: "white", border: "1px solid #E2E4EE", borderRadius: 10 } },
                   React.createElement('label', { style: { display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, color: hAssigne ? "#6B6B80" : "#C05621", fontWeight: hAssigne ? 400 : 600 } },
                     hAssigne ? "Hôtel" : "⚠️ Hôtel",
@@ -427,7 +463,16 @@ function Page_tickets_admin(ctx) {
                   React.createElement('button', { onClick: () => enregistrerNote(t), disabled: noteBusy, style: { padding: "7px 15px", background: "#F0B429", border: "none", color: "#3D2E00", borderRadius: 7, fontSize: 12, fontWeight: 600, cursor: "pointer", opacity: noteBusy ? 0.6 : 1 } }, noteBusy ? "Enregistrement…" : "Enregistrer la remarque")
                 )
               ),
-              React.createElement('div', { style: { background: "#F6F6FA", border: "1px solid #E8E8F0", borderRadius: 8, padding: "8px 12px", marginBottom: 12, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" } },
+              ((enfant) => !isMobile ? enfant : React.createElement('details', { style: { background: "white", border: "1px solid #E2E4EE", borderRadius: 12, marginBottom: 12, overflow: "hidden" } },
+                React.createElement('summary', { style: { listStyle: "none", cursor: "pointer", padding: "10px 12px", display: "flex", alignItems: "center", gap: 8, minHeight: 44, boxSizing: "border-box" } },
+                  React.createElement('span', { style: { flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 } },
+                    React.createElement('span', { style: { fontSize: 11, fontWeight: 700, color: "#6B7090", textTransform: "uppercase", letterSpacing: ".05em" } }, "Détails du ticket"),
+                    React.createElement('span', { style: { fontSize: 13, color: "#1A1A3E", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } },
+                      [t.assigned_to ? nomTechnicien(t.assigned_to) : "Non assigné", (slaDe(t.priority).code || "") + " " + slaDe(t.priority).p, typeTicket(t) === "demande" ? "Demande" : "Incident", t.prestataire, t.en_attente ? "En cours" : null].filter(Boolean).join(" · "))),
+                  (session && session.user && t.assigned_to !== session.user.id) && React.createElement('button', { type: "button", onClick: (e) => { e.preventDefault(); e.stopPropagation(); assignerTechnicien(t, session.user.id); }, style: { flexShrink: 0, height: 34, padding: "0 10px", background: SB, border: "none", color: "white", borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" } }, "M'assigner"),
+                  React.createElement('span', { style: { flexShrink: 0, fontSize: 12, color: "#6B7090" } }, "Modifier ▾")
+                ),
+                enfant))(React.createElement('div', { className: isMobile ? "dsi-tk-det" : undefined, style: isMobile ? { borderTop: "1px solid #EEF0F5", padding: "10px 12px 12px", display: "grid", gridTemplateColumns: "auto minmax(0, 1fr)", alignItems: "center", columnGap: 10, rowGap: 10 } : { background: "#F6F6FA", border: "1px solid #E8E8F0", borderRadius: 8, padding: "8px 12px", marginBottom: 12, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" } },
                 React.createElement('span', { style: { fontSize: 12, color: "#555" } }, "👤 Technicien :"),
                 React.createElement('select', { value: t.assigned_to || "", onChange: e => assignerTechnicien(t, e.target.value), style: { padding: "5px 9px", border: "1px solid " + (t.assigned_to ? "#BEE3F8" : "#DDD"), borderRadius: 6, fontSize: 12, background: t.assigned_to ? "#EBF8FF" : "white" } },
                   React.createElement('option', { value: "" }, "Non assigné"),
@@ -458,7 +503,7 @@ function Page_tickets_admin(ctx) {
                   "⏸ En cours"
                 ),
                 t.en_attente && React.createElement('input', { type: "date", value: t.date_attente || "", onChange: async (e) => { const val = e.target.value || null; const { error } = await sb.from("tickets").update({ date_attente: val }).eq("id", t.id); if (!error) setTickets(prev => prev.map(x => x.id === t.id ? { ...x, date_attente: val } : x)); else alert("Erreur : " + error.message); }, style: { padding: "4px 8px", border: "1px solid #DDD", borderRadius: 6, fontSize: 12 } })
-              ),
+              )),
               isAdmin && estTicketArrivee(t) && renderProvisioning(t),
               creneauTicket && creneauTicket.ticket_id === t.id && creneauTicket.statut === "en_attente" && React.createElement('div', { style: { background: "#FBF7EA", border: "1px solid " + G, borderRadius: 8, padding: "12px 14px", marginBottom: 12 } },
                 React.createElement('div', { style: { fontSize: 13, fontWeight: 700, color: "#8A6D1F", marginBottom: 8 } }, "📅 Créneau demandé : " + formatJourRdv(creneauTicket.date_rdv) + " · " + creneauTicket.creneau),
@@ -489,7 +534,7 @@ function Page_tickets_admin(ctx) {
                   return liste.length > 0 ? React.createElement('div', { style: { marginTop: 2, color: "#7A6" } }, "👥 En copie : " + liste.join(", ")) : null;
                 })()
               ),
-              t.status !== "closed" && React.createElement('div', null,
+              t.status !== "closed" && React.createElement('div', { id: "dsi-rep-" + t.id },
                 React.createElement('div', { style: { marginBottom: 8 } },
                   React.createElement(RichEditor, {
                     key: "reply-" + t.id,

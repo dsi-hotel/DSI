@@ -1057,7 +1057,7 @@ function App() {
   useEffect(() => {
     if (tdbAccueilFait.current || !peutTdb) return;
     tdbAccueilFait.current = true;
-    if (page === "accueil" && !pendingOuvrir && !PAGE_URL_INITIALE) setPage("completude");
+    if (page === "accueil" && !pendingOuvrir && !PAGE_URL_INITIALE && !APPLI_INSTALLEE) setPage("completude");
   }, [peutTdb]);
 
   // Ouvre une page du portail directement sur un hôtel (utilisé par le Tableau de bord hôtels)
@@ -1147,7 +1147,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
             // Page demandée dans l'adresse (?page=…, ex. lien ouvert dans un nouvel onglet)
             const pu = !refDirect && PAGE_URL_INITIALE;
             if (pu && pu.id) setSelId(/^\d+$/.test(pu.id) ? Number(pu.id) : pu.id);
-            setPage(refDirect ? "tickets-admin" : (pu ? pu.page : "accueil"));
+            setPage(refDirect ? "tickets-admin" : (pu ? pu.page : (APPLI_INSTALLEE && data.role === "admin" ? "tickets-admin" : (APPLI_INSTALLEE && data.role === "supervisor" ? "tickets-client" : "accueil"))));
           }
         }
       });

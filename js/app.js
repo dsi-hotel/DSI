@@ -9541,10 +9541,15 @@ const nav = isAdmin
         React.createElement('button', { onClick: fermerApercuClient, style: { background: "white", color: "#7A5C12", border: "none", borderRadius: 14, padding: "4px 12px", fontWeight: 700, fontSize: 12, cursor: "pointer" } }, "Fermer l'aperçu")),
       topNav,
       // Barre supérieure mobile : logo + profil
-      isMobile && React.createElement('div', { style: { position: "sticky", top: 0, zIndex: 40, background: SB, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "10px 16px", marginBottom: 16 } },
-        navLien("accueil", { "aria-label": "Accueil", style: { background: "none", border: "none", padding: 0, cursor: "pointer", display: "flex" } },
-          React.createElement('img', { src: "https://www.dsihotel.com/dsi-logo-gold.png", alt: "DSI Hotel", style: { height: 32 } })),
-        React.createElement('span', { style: { fontSize: 9.5, fontWeight: 700, letterSpacing: "1.3px", textTransform: "uppercase", color: G, background: G + "14", border: "1px solid " + G + "33", borderRadius: 20, padding: "4px 10px", whiteSpace: "nowrap" } }, isAdmin ? "Espace Admin" : "Intranet Client")
+      // (mobile) logo ou bouton retour, titre de la page, rôle — une seule barre compacte
+      isMobile && React.createElement('div', { className: "dsi-mhead", style: { position: "sticky", top: 0, zIndex: 40, background: SB, display: "flex", alignItems: "center", gap: 10, padding: "6px 12px", minHeight: 52, marginBottom: 14, boxShadow: "0 2px 10px rgba(15,15,36,.18)" } },
+        page === "proc-detail"
+          ? React.createElement('button', { onClick: () => go(isAdmin ? "proc-admin" : "knowledge"), "aria-label": "Retour", style: { width: 40, height: 40, marginLeft: -6, flexShrink: 0, background: "none", border: "none", borderRadius: 20, color: "white", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", padding: 0 } },
+              React.createElement('svg', { width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2.2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" }, React.createElement('path', { d: "M15 5l-7 7 7 7" })))
+          : navLien("accueil", { "aria-label": "Accueil", style: { background: "none", border: "none", padding: 0, cursor: "pointer", display: "flex", flexShrink: 0 } },
+              React.createElement('img', { src: "https://www.dsihotel.com/dsi-logo-gold.png", alt: "DSI Hotel", style: { height: 24, maxWidth: 96, objectFit: "contain", display: "block" } })),
+        React.createElement('h1', { style: { flex: 1, minWidth: 0, margin: 0, fontSize: 16, fontWeight: 600, color: "white", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, pageTitle),
+        React.createElement('span', { style: { fontSize: 9, fontWeight: 700, letterSpacing: "1px", textTransform: "uppercase", color: G, background: G + "14", border: "1px solid " + G + "33", borderRadius: 20, padding: "3px 8px", whiteSpace: "nowrap", flexShrink: 0 } }, isAdmin ? "Admin" : (APERCU_CLIENT ? "Aperçu" : "Client"))
       ),
       // Barre supérieure desktop : titre à gauche, compte et déconnexion à droite
       !isMobile && React.createElement('div', { style: { position: "sticky", top: 64, zIndex: 40, background: "rgba(240,242,248,.92)", backdropFilter: "blur(6px)", borderBottom: "1px solid #E2E4EE", display: "flex", alignItems: "center", gap: 16, padding: "13px 22px", marginBottom: 18 } },
@@ -9570,11 +9575,7 @@ const nav = isAdmin
         }, React.createElement('span', null, "🚪"), React.createElement('span', null, "Déconnexion"))
       ),
       React.createElement('div', { style: { padding: isMobile ? "0 16px" : "0 22px" } },
-        // Titre : uniquement sur mobile (sur desktop il est dans la barre supérieure)
-        isMobile && React.createElement('div', { style: { marginBottom: 16 } },
-          React.createElement('h2', { style: { margin: 0, fontSize: 17, fontWeight: 500, color: "#1a1a3e" } }, pageTitle),
-          page === "proc-detail" && React.createElement('button', { onClick: () => go(isAdmin ? "proc-admin" : "knowledge"), style: { background: "none", border: "none", color: "#888", fontSize: 11, cursor: "pointer", padding: 0, marginTop: 3 } }, "← Retour")
-        ),
+        // (mobile) le titre de la page est maintenant dans la barre du haut
         content
       )
     )

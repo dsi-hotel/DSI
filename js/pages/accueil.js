@@ -141,19 +141,19 @@ function Page_accueil(ctx) {
         ...(rappelsDus || []).slice(0, 2).map(r => ligne("rp" + r.id, r.titre || r.rappel_note || "Fiche à revoir", nomHotelAcc(r.hotel_id) + " · " + new Date(r.rappel_date + "T00:00:00").toLocaleDateString("fr-FR"), "docs-techniques"))
       ];
 
-      const bandeauChiffre = (v, lbl) => React.createElement('div', { key: lbl },
-        React.createElement('div', { style: { fontSize: 24, fontWeight: 700, color: "white" } }, String(v)),
-        React.createElement('div', { style: { fontSize: 12, color: "rgba(255,255,255,.65)" } }, lbl));
+      const bandeauChiffre = (v, lbl) => React.createElement('div', { key: lbl, style: { minWidth: 0 } },
+        React.createElement('div', { style: { fontSize: isMobile ? 22 : 24, fontWeight: 700, color: "white", lineHeight: 1.15 } }, String(v)),
+        React.createElement('div', { style: { fontSize: isMobile ? 11.5 : 12, color: "rgba(255,255,255,.65)", lineHeight: 1.3 } }, lbl));
 
       content = React.createElement('div', null,
         // Bandeau de bienvenue + chiffres globaux
-        React.createElement('div', { style: { background: SB, borderRadius: 14, padding: "22px 26px", marginBottom: 20, color: "white", display: "flex", flexWrap: "wrap", gap: 18, alignItems: "flex-end", justifyContent: "space-between" } },
+        React.createElement('div', { style: { background: SB, borderRadius: 14, padding: isMobile ? "16px 18px" : "22px 26px", marginBottom: isMobile ? 14 : 20, color: "white", display: "flex", flexWrap: "wrap", gap: isMobile ? 14 : 18, alignItems: "flex-end", justifyContent: "space-between" } },
           React.createElement('div', null,
-            React.createElement('div', { style: { fontSize: 20, fontWeight: 700, color: G } }, "Bonjour" + (prenom ? " " + prenom : "") + " 👋"),
+            React.createElement('div', { style: { fontSize: isMobile ? 18 : 20, fontWeight: 700, color: G } }, "Bonjour" + (prenom ? " " + prenom : "") + " 👋"),
             React.createElement('div', { style: { fontSize: 13, color: "rgba(255,255,255,.7)", marginTop: 6, lineHeight: 1.6 } },
               nbDomainesAlerte === 0 ? "Rien d'urgent pour le moment. Tout est sous contrôle." : (nbDomainesAlerte + " domaine" + (nbDomainesAlerte > 1 ? "s" : "") + " sur 4 demande" + (nbDomainesAlerte > 1 ? "nt" : "") + " votre attention."))
           ),
-          React.createElement('div', { style: { display: "flex", gap: 26, flexWrap: "wrap" } },
+          React.createElement('div', { style: isMobile ? { display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 10, width: "100%" } : { display: "flex", gap: 26, flexWrap: "wrap" } },
             bandeauChiffre((hotels || []).length, "établissements"),
             bandeauChiffre(ouverts.length, "tickets ouverts"),
             bandeauChiffre((rappelsDus || []).length, "rappels à 30 jours")

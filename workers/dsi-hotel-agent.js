@@ -847,7 +847,7 @@ function dateFr(v) {
 }
 async function tenantDeLHotel(env, hotelId) {
   if (!uuidValide(hotelId)) return null;
-  const r = await sbJson(env, `m365_tenants?hotel_id=eq.${hotelId}&actif=eq.true&select=tenant_id,nom,entra_p1&limit=1`).catch(() => null);
+  const r = await sbJson(env, `m365_tenants?hotel_id=eq.${hotelId}&actif=eq.true&select=tenant_id,nom,entra_p1,consent_lecture_le&limit=1`).catch(() => null);
   return r && r[0] ? r[0] : null;
 }
 async function domainesTenant(env, tenantId) {
@@ -936,6 +936,7 @@ async function contexteM365(env, hotel, t, msgs) {
   if (!tenant) return null;
   try {
     const domaines = await domainesTenant(env, tenant.tenant_id);
+    if (!tenant.consent_lecture_le) await sb(env, `m365_tenants?tenant_id=eq.${tenant.tenant_id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ consent_lecture_le: new Date().toISOString() }) }).catch(() => {});
     const ids = new Set(domaines.map(d => d.id));
     // Adresses citées dans le texte, la plus citée d'abord (ex. la boîte « frontdesk@ » dont parle le ticket) ;
     // l'adresse du demandeur ne compte qu'une fois de plus (elle est aussi dans sa signature).

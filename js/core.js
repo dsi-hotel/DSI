@@ -127,6 +127,8 @@ const HPE_SUPPORT_URL = "https://support.hpe.com/connect/s/?language=fr";
 const M365_PROV_APP_ID = "81d69908-c061-4f97-aa17-5bb4a6028a37";
 // App Entra « Bloquer expéditeur » (Worker dsi-hotel-blocage, variable BLOCAGE_CLIENT_ID) : vide = bouton masqué
 const M365_BLOCAGE_APP_ID = "adc1f500-2512-420c-8780-0471b1c1a184";
+// App Entra « DSI Hotel Lecture (Oscar) » : lecture seule des comptes, connexions et audit (Worker dsi-hotel-agent)
+const M365_LECTURE_APP_ID = "a7a68312-92c4-4aa7-99f2-7831d2c13090";
 
 // ====== SIGNATURE EMAIL DSI HOTEL ======
 const SIGN_LOGO_URL = "https://www.dsihotel.com/dsi-logo-gold.png";

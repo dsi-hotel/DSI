@@ -5718,7 +5718,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   const [msTab, setMsTab] = useState(() => {
     try {
       const q = new URLSearchParams(window.location.search);
-      if (q.get("admin_consent") || q.get("state") === "provisioning" || q.get("state") === "blocage" || q.get("error_description")) return "tenants";
+      if (q.get("admin_consent") || q.get("state") === "provisioning" || q.get("state") === "blocage" || q.get("state") === "lecture" || q.get("error_description")) return "tenants";
     } catch (e) {}
     return "alertes";
   });
@@ -5732,7 +5732,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
     try {
       const q = new URLSearchParams(window.location.search);
       const t = q.get("tenant");
-      if (t && /^true$/i.test(q.get("admin_consent") || "") && q.get("state") !== "provisioning" && q.get("state") !== "blocage") return { tenant_id: t, nom: "", hotel_id: "", retour: true };
+      if (t && /^true$/i.test(q.get("admin_consent") || "") && q.get("state") !== "provisioning" && q.get("state") !== "blocage" && q.get("state") !== "lecture") return { tenant_id: t, nom: "", hotel_id: "", retour: true };
     } catch (e) {}
     return { tenant_id: "", nom: "", hotel_id: "" };
   });
@@ -5840,11 +5840,15 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   useEffect(() => {
     if (!isAdmin) return;
     let q; try { q = new URLSearchParams(window.location.search); } catch (e) { return; }
-    if (q.get("state") !== "blocage") return;
+    if (q.get("state") !== "blocage" && q.get("state") !== "lecture") return;
+    const lecture = q.get("state") === "lecture";
     const ok = /^true$/i.test(q.get("admin_consent") || "");
     const tid = q.get("tenant") || "";
     (async () => {
-      if (ok && tid) {
+      if (ok && tid && lecture) {
+        try { await sb.from("m365_tenants").update({ consent_lecture_le: new Date().toISOString() }).eq("tenant_id", tid); } catch (e) {}
+        loadM365(true);
+      } else if (ok && tid) {
         try {
           await sb.from("m365_tenants").update({ consent_blocage_le: new Date().toISOString() }).eq("tenant_id", tid);
           const [tt, pp] = await Promise.all([sb.from("m365_tenants").select("hotel_id").eq("tenant_id", tid), sb.from("m365_tenant_hotels").select("hotel_id").eq("tenant_id", tid)]);
@@ -5856,7 +5860,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
       }
       setMsTab("tenants");
       setPage("m365");
-      setMsMsg(ok
+      setMsMsg(lecture ? (ok ? "✅ Consentement « Lecture Oscar » accordé pour le tenant " + tid + " : Oscar peut maintenant lire l'état des comptes Microsoft 365 de cet hôtel (lecture seule)." : "❌ Consentement « Lecture Oscar » non accordé : " + (q.get("error_description") || q.get("error") || "annulé") + ".") : ok
         ? "✅ Consentement « Bloquer expéditeur » accordé pour le tenant " + tid + " (reporté dans le tableau de bord). Pensez à donner à l'app le rôle « Administrateur de la sécurité » dans ce tenant et à ajouter le tenant au Worker dsi-hotel-blocage."
         : "❌ Consentement « Bloquer expéditeur » non accordé : " + (q.get("error_description") || q.get("error") || "annulé") + ".");
       try { const u = new URL(window.location.href); ["admin_consent", "tenant", "state", "error", "error_description", "error_subcode", "admin_consent"].forEach(k => u.searchParams.delete(k)); window.history.replaceState(null, "", u.pathname + u.search + u.hash); } catch (e) {}

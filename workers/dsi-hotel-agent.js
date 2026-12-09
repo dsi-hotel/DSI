@@ -2300,11 +2300,14 @@ async function preparerRepriseDepuisMail(env, t, rp, ident) {
   const ancienMail = okMail(rp && rp.ancien_mail);
   const nouveau = [net(rp && rp.nouveau_prenom), net(rp && rp.nouveau_nom)].filter(Boolean).join(" ");
   const f0 = (t.donnees_formulaire && typeof t.donnees_formulaire === "object") ? t.donnees_formulaire : {};
-  if (f0.template && !f0.prepare_par_oscar) return { ok: false, erreur: "Ce ticket vient déjà d'un formulaire du portail." };
+  // Formulaire « Modification Compte et Password » (modifmail) qui demande en fait une reprise de session : accepté,
+  // ses données d'origine sont gardées dans « origine ». Les autres formulaires du portail sont refusés.
+  if (f0.template && !f0.prepare_par_oscar && f0.template !== "modifmail") return { ok: false, erreur: "Ce ticket vient déjà d'un formulaire du portail." };
   if (!nouveau || !net(rp && rp.nouveau_nom) || !(ancien || ancienMail)) return { ok: false, erreur: "Ancien ou nouveau collaborateur non identifié." };
   const form = { template: "arrivee", typeDemande: "Modification", compteAModifier: ancien || ancienMail, ancienMail,
     nom: nouveau, poste: net(rp.nouveau_poste), nouveauMail: okMail(rp.nouveau_mail),
     services: [], prepare_par_oscar: true, ancienIdentifiant: net(rp.ancien_identifiant),
+    ...(f0.template === "modifmail" ? { origine: f0, validateurEmail: f0.validateurEmail || "" } : {}),
     // PC cité (sert à la reprise d'un compte LOCAL quand l'hôtel n'a pas d'Active Directory)
     posteDeviceId: (ident && ident.deviceId) ? String(ident.deviceId) : "",
     posteHostname: (ident && ident.hostname) ? String(ident.hostname).toUpperCase() : "" };

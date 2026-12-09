@@ -3731,6 +3731,18 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
     finally { setAgRepriseBusy(false); }
   };
 
+  // Mot de passe proposé dans la fenêtre Agent (généré dans le navigateur, jamais enregistré ni envoyé)
+  const genererMotDePasse = (n = 14) => {
+    const maj = "ABCDEFGHJKLMNPQRSTUVWXYZ", min = "abcdefghijkmnopqrstuvwxyz", chi = "23456789", spe = "!@#$%*?-+";
+    const tous = maj + min + chi + spe;
+    const alea = (k) => { const b = new Uint32Array(1); crypto.getRandomValues(b); return b[0] % k; };
+    const car = [maj, min, chi, spe].map(x => x[alea(x.length)]);
+    while (car.length < n) car.push(tous[alea(tous.length)]);
+    for (let i = car.length - 1; i > 0; i--) { const j = alea(i + 1); [car[i], car[j]] = [car[j], car[i]]; }
+    return car.join("");
+  };
+  const [agMdp, setAgMdp] = useState("");
+
   const lireCompteM365 = async () => {
     const t = agTicket, adr = agM365Adr.trim().toLowerCase().replace(/^mailto:/, "").replace(/[<>\s]/g, "");
     if (!t || !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(adr)) return;
@@ -3765,7 +3777,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
 
   const ouvrirAgent = (t) => {
     if (!isAdmin || !t) return;
-    setAgTicket(t); setAgTexte(""); setAgDevice(""); setAgScripts([]); setAgEtat(null);
+    setAgTicket(t); setAgTexte(""); setAgDevice(""); setAgScripts([]); setAgEtat(null); setAgMdp(genererMotDePasse());
     lancerAgent(t, null, []);
   };
   const fermerAgent = () => { agRef.current++; setAgTicket(null); setAgEtat(null); };
@@ -9514,6 +9526,19 @@ const nav = isAdmin
               (diag.utilisateur ? " · utilisateur " + diag.utilisateur : "") +
               ((diag.disques || []).length ? " · " + diag.disques.map(x => x.lecteur + " " + (x.libre_go == null ? "?" : x.libre_go) + " Go libres").join(", ") : "")),
 
+            (() => {
+              const txt = [agTicket && agTicket.subject, agTicket && agTicket.message, p.procedure_titre, p.analyse_interne].filter(Boolean).join(" ");
+              if (!/mot\s*de\s*passe|password|\bmdp\b/i.test(txt)) return null;
+              const mdp = agMdp || "";
+              return React.createElement('div', { style: { background: "#FFFBEB", border: "1px solid #F0D98A", borderRadius: 8, padding: "10px 12px", margin: "8px 0 10px" } },
+                React.createElement('div', { style: { fontSize: 11, fontWeight: 700, color: "#8A6D1F", textTransform: "uppercase", marginBottom: 6 } }, "🔑 Mot de passe proposé (si une réinitialisation est validée)"),
+                mdp ? React.createElement('div', { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" } },
+                  React.createElement('code', { style: { fontSize: 17, fontWeight: 700, letterSpacing: 1, color: "#1a1a3e", userSelect: "all", flex: "1 1 200px", wordBreak: "break-all" } }, mdp),
+                  React.createElement('button', { onClick: () => { try { navigator.clipboard.writeText(mdp); } catch (e) {} }, style: { padding: "6px 12px", background: G, border: "none", color: "#111", borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: "pointer" } }, "Copier"),
+                  React.createElement('button', { onClick: () => setAgMdp(genererMotDePasse()), style: { padding: "6px 10px", background: "white", border: "1px solid #D9C27A", color: "#8A6D1F", borderRadius: 6, fontSize: 12, cursor: "pointer" } }, "↻ Autre"))
+                : React.createElement('button', { onClick: () => setAgMdp(genererMotDePasse()), style: { padding: "6px 12px", background: "white", border: "1px solid #D9C27A", color: "#8A6D1F", borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: "pointer" } }, "Générer un mot de passe"),
+                React.createElement('div', { style: { fontSize: 11.5, color: "#8A6D1F", marginTop: 6, lineHeight: 1.5 } }, "14 caractères (majuscules, minuscules, chiffres, caractère spécial), généré dans votre navigateur : il n'est ni enregistré ni envoyé. À saisir vous-même dans l'AD ou Microsoft 365 (en cochant « changer à la prochaine connexion »), puis à transmettre par lien sécurisé valable 1 h (réponse type « Changement PASSWORD »)."));
+            })(),
             p.reprise_poste && /reprise de session/i.test(String(p.procedure_titre || "")) && React.createElement('div', { style: { background: "#E8F0FB", border: "1px solid #BFD5F2", borderRadius: 8, padding: "10px 12px", margin: "8px 0 10px" } },
               React.createElement('div', { style: { fontSize: 12.5, color: "#1F4E8C", lineHeight: 1.5, marginBottom: 8 } },
                 "🔁 Reprise de poste : ", React.createElement('b', null, [p.reprise_poste.nouveau_prenom, p.reprise_poste.nouveau_nom].filter(Boolean).join(" ") || "?"),

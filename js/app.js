@@ -3678,6 +3678,24 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
     return data;
   };
 
+  // Reprise de poste demandée par mail : prépare la fiche (comme le formulaire « Arrivée collaborateur / Modification »)
+  const [agRepriseBusy, setAgRepriseBusy] = useState(false);
+  const preparerRepriseMail = async () => {
+    const t = agTicket, d = agEtat && agEtat.data, p = d && d.proposition;
+    if (!t || !p || !p.reprise_poste) return;
+    const pc = (d.ninja && d.ninja.postes || []).find(x => String(x.id) === String(agDevice));
+    setAgRepriseBusy(true);
+    try {
+      const r = await callAgentApi("/provisioning/reprise-mail", { ticketId: t.id, reprisePoste: p.reprise_poste, deviceId: agDevice || null, hostname: (pc && pc.hostname) || "" });
+      setTickets(prev => prev.map(x => x.id === t.id ? { ...x, form_tpl: "arrivee", donnees_formulaire: r.form } : x));
+      alert("Fiche de reprise en préparation (" + (r.statut || "?") + ").\n\nElle apparaît dans le ticket dès que la lecture " + (r.statut === "lecture" ? "est revenue (1 à 2 min)" : "est faite") + ". Pensez à vérifier la validation RH / direction avant de répondre Oui.");
+      setAgEtat(null);
+      setAgTicket(null);
+      setAdForm(null); chargerProvisioning(t.id); chargerFicheAd(t.id);
+    } catch (e) { alert("Préparation impossible : " + (e.message || e)); }
+    finally { setAgRepriseBusy(false); }
+  };
+
   const lireCompteM365 = async () => {
     const t = agTicket, adr = agM365Adr.trim().toLowerCase().replace(/^mailto:/, "").replace(/[<>\s]/g, "");
     if (!t || !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(adr)) return;
@@ -9429,6 +9447,13 @@ const nav = isAdmin
               (diag.utilisateur ? " · utilisateur " + diag.utilisateur : "") +
               ((diag.disques || []).length ? " · " + diag.disques.map(x => x.lecteur + " " + (x.libre_go == null ? "?" : x.libre_go) + " Go libres").join(", ") : "")),
 
+            p.reprise_poste && /reprise de session/i.test(String(p.procedure_titre || "")) && React.createElement('div', { style: { background: "#E8F0FB", border: "1px solid #BFD5F2", borderRadius: 8, padding: "10px 12px", margin: "8px 0 10px" } },
+              React.createElement('div', { style: { fontSize: 12.5, color: "#1F4E8C", lineHeight: 1.5, marginBottom: 8 } },
+                "🔁 Reprise de poste : ", React.createElement('b', null, [p.reprise_poste.nouveau_prenom, p.reprise_poste.nouveau_nom].filter(Boolean).join(" ") || "?"),
+                " reprend le compte de ", React.createElement('b', null, p.reprise_poste.ancien_nom_complet || p.reprise_poste.ancien_identifiant || p.reprise_poste.ancien_mail || "?"),
+                ". Oscar remplit la demande et prépare la fiche (lecture seule de l'AD, ou des comptes locaux du PC choisi ci-dessus si l'hôtel n'a pas d'AD). Rien n'est modifié avant votre « Oui » dans le ticket."),
+              React.createElement('button', { onClick: preparerRepriseMail, disabled: agRepriseBusy, style: { padding: "8px 14px", background: "#1F4E8C", border: "none", color: "white", borderRadius: 7, fontSize: 12.5, fontWeight: 700, cursor: agRepriseBusy ? "default" : "pointer", opacity: agRepriseBusy ? 0.6 : 1 } },
+                agRepriseBusy ? "Préparation…" : "📝 Préparer la fiche de reprise")),
             d.microsoft365 && titreBloc("Microsoft 365 (lecture seule)" + (d.microsoft365.tenant ? " — " + d.microsoft365.tenant : "")),
             d.microsoft365 && (d.microsoft365.erreur || d.microsoft365.info) && React.createElement('div', { style: { fontSize: 12, color: "#7a5600", background: "#FEF4DC", borderRadius: 7, padding: "7px 10px", marginBottom: 6 } }, d.microsoft365.erreur || d.microsoft365.info),
             d.microsoft365 && (d.microsoft365.comptes || []).map((c, i) => React.createElement('div', { key: "m365" + i, style: { fontSize: 12, color: "#333", background: "#F8F8FB", borderRadius: 7, padding: "8px 10px", marginBottom: 6, lineHeight: 1.6 } },

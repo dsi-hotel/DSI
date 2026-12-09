@@ -1789,32 +1789,16 @@ async function traiterTicket(env, ticketId) {
   }
 
   // Reprise de poste demandée par mail : Oscar remplit la demande comme le formulaire « Arrivée collaborateur / Modification »
-  // et prépare la fiche de reprise (lecture seule de l'AD). Rien n'est modifié avant le « Oui » d'un technicien.
+  // et prépare la fiche de reprise (lecture seule). Rien n'est modifié avant le « Oui » d'un technicien.
   const rp = p.reprise_poste;
   if (rp && /reprise de session/i.test(String(a.procOk.titre || "")) && mode !== "off" && mode !== "simulation") {
-    const net = v => String(v || "").trim().slice(0, 120);
-    const ancien = net(rp.ancien_nom_complet) || net(rp.ancien_identifiant);
-    const ancienMail = /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(net(rp.ancien_mail)) ? net(rp.ancien_mail).toLowerCase() : "";
-    const nouveau = [net(rp.nouveau_prenom), net(rp.nouveau_nom)].filter(Boolean).join(" ");
-    const f0 = (t.donnees_formulaire && typeof t.donnees_formulaire === "object") ? t.donnees_formulaire : {};
-    if (nouveau && net(rp.nouveau_nom) && (ancien || ancienMail) && !f0.template) {
-      const form = { template: "arrivee", typeDemande: "Modification", compteAModifier: ancien || ancienMail, ancienMail,
-        nom: nouveau, poste: net(rp.nouveau_poste), nouveauMail: /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(net(rp.nouveau_mail)) ? net(rp.nouveau_mail).toLowerCase() : "",
-        services: [], prepare_par_oscar: true, ancienIdentifiant: net(rp.ancien_identifiant),
-        // PC cité (sert à la reprise d'un compte LOCAL quand l'hôtel n'a pas d'Active Directory)
-        posteDeviceId: (a.ninja.identification && a.ninja.identification.deviceId) ? String(a.ninja.identification.deviceId) : "",
-        posteHostname: (a.ninja.identification && a.ninja.identification.hostname) ? String(a.ninja.identification.hostname).toUpperCase() : "" };
-      await sb(env, `tickets?id=eq.${t.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ donnees_formulaire: form }) });
-      t.donnees_formulaire = form;
-      if (estReprise(t)) {
-        const r = await provPreparer(env, t.id).catch(e => ({ ok: false, erreur: String((e && e.message) || e) }));
-        await journaliser(env, a, t, null, "auto", "proposee");
-        await ajouterNoteInterne(env, t, "Reprise de poste demandée par mail : Oscar a rempli la demande (ancien : " + (ancien || ancienMail) + " ; nouveau : " + nouveau + ") et prépare la fiche de reprise (" + (r.statut || r.erreur || "?") + "). Vérifiez la validation RH / direction avant de répondre Oui.");
-        let env1 = {};
-        if (p.reponse_client) env1 = await repondreAuClient(env, t, hotel, msgs, p.reponse_client).catch(() => ({}));
-        return fin({ etat: "provisioning", procedure_id: a.procOk.id, nb_reponses: nbReponses + (env1.messageId ? 1 : 0), messages_agent: agentIds.concat(env1.messageId ? [env1.messageId] : []) },
-          { action: "reprise de poste par mail : fiche " + (r.statut || r.erreur || "?") });
-      }
+    const r = await preparerRepriseDepuisMail(env, t, rp, a.ninja.identification);
+    if (r.ok) {
+      await journaliser(env, a, t, null, "auto", "proposee");
+      let env1 = {};
+      if (p.reponse_client) env1 = await repondreAuClient(env, t, hotel, msgs, p.reponse_client).catch(() => ({}));
+      return fin({ etat: "provisioning", procedure_id: a.procOk.id, nb_reponses: nbReponses + (env1.messageId ? 1 : 0), messages_agent: agentIds.concat(env1.messageId ? [env1.messageId] : []) },
+        { action: "reprise de poste par mail : fiche " + (r.statut || "?") });
     }
   }
 
@@ -2305,6 +2289,41 @@ async function provLancer(env, orgId, dc, s, params, ticketId) {
   if (!res.ok) throw new Error("NinjaOne " + res.status + " " + (await res.text().catch(() => "")).slice(0, 160));
   console.log(`Oscar : script « ${s.ninja_script_nom} » lancé sur ${dc.hostname} (ticket ${ticketId})`);
   return jeton;
+}
+
+// Demande de reprise reçue par mail : remplit donnees_formulaire comme le formulaire « Arrivée collaborateur /
+// Modification », puis prépare la fiche (lecture seule de l'AD, ou des comptes locaux du PC cité).
+async function preparerRepriseDepuisMail(env, t, rp, ident) {
+  const net = v => String(v || "").trim().slice(0, 120);
+  const okMail = v => /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(net(v)) ? net(v).toLowerCase() : "";
+  const ancien = net(rp && rp.ancien_nom_complet) || net(rp && rp.ancien_identifiant);
+  const ancienMail = okMail(rp && rp.ancien_mail);
+  const nouveau = [net(rp && rp.nouveau_prenom), net(rp && rp.nouveau_nom)].filter(Boolean).join(" ");
+  const f0 = (t.donnees_formulaire && typeof t.donnees_formulaire === "object") ? t.donnees_formulaire : {};
+  if (f0.template && !f0.prepare_par_oscar) return { ok: false, erreur: "Ce ticket vient déjà d'un formulaire du portail." };
+  if (!nouveau || !net(rp && rp.nouveau_nom) || !(ancien || ancienMail)) return { ok: false, erreur: "Ancien ou nouveau collaborateur non identifié." };
+  const form = { template: "arrivee", typeDemande: "Modification", compteAModifier: ancien || ancienMail, ancienMail,
+    nom: nouveau, poste: net(rp.nouveau_poste), nouveauMail: okMail(rp.nouveau_mail),
+    services: [], prepare_par_oscar: true, ancienIdentifiant: net(rp.ancien_identifiant),
+    // PC cité (sert à la reprise d'un compte LOCAL quand l'hôtel n'a pas d'Active Directory)
+    posteDeviceId: (ident && ident.deviceId) ? String(ident.deviceId) : "",
+    posteHostname: (ident && ident.hostname) ? String(ident.hostname).toUpperCase() : "" };
+  await sb(env, `tickets?id=eq.${t.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ donnees_formulaire: form }) });
+  t.donnees_formulaire = form;
+  if (!estReprise(t)) return { ok: false, erreur: "Demande de reprise incomplète." };
+  const r = await provPreparer(env, t.id).catch(e => ({ ok: false, erreur: String((e && e.message) || e) }));
+  await ajouterNoteInterne(env, t, "Reprise de poste demandée par mail : Oscar a rempli la demande (ancien : " + (ancien || ancienMail) + " ; nouveau : " + nouveau +
+    (form.posteHostname ? " ; PC : " + form.posteHostname : "") + ") et prépare la fiche de reprise (" + (r.statut || r.erreur || "?") + "). Vérifiez la validation RH / direction avant de répondre Oui.");
+  return { ok: true, statut: r.statut || (r.ok === false ? "erreur" : "?"), erreur: r.erreur || null, form };
+}
+async function routeRepriseDepuisMail(env, body) {
+  if (!uuidValide(body.ticketId)) return { status: 400, body: { error: "ticketId invalide" } };
+  const ts = await sbJson(env, `tickets?id=eq.${body.ticketId}&select=*`);
+  const t = ts && ts[0];
+  if (!t) return { status: 404, body: { error: "Ticket introuvable" } };
+  const ident = /^\d+$/.test(String(body.deviceId || "")) ? { deviceId: String(body.deviceId), hostname: String(body.hostname || "") } : null;
+  const r = await preparerRepriseDepuisMail(env, t, body.reprisePoste || {}, ident);
+  return { status: r.ok ? 200 : 400, body: r.ok ? r : { error: r.erreur } };
 }
 
 // ---- Reprise d'un compte LOCAL (PC sans Active Directory) ----
@@ -3201,6 +3220,7 @@ const ROUTES = {
     return { status: r.ok ? 200 : 400, body: r.ok ? r : { error: r.erreur } };
   },
   "/provisioning/valider": (env, body, auth) => provValider(env, body, auth),
+  "/provisioning/reprise-mail": (env, body) => routeRepriseDepuisMail(env, body),
   "/provisioning/m365-fait": (env, body) => provM365Fait(env, body),
   "/m365/diagnostic": (env, body) => routeM365Diagnostic(env, body),
   "/audit/actualiser": (env, body) => routeAuditActualiser(env, body),

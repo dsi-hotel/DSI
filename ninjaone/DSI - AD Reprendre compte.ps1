@@ -61,11 +61,39 @@ try {
 
   $dom = Get-ADDomain
   $suffixes = @($dom.DNSRoot) + @((Get-ADForest).UPNSuffixes)
-  if (-not ($suffixes -contains ($upn.Split('@')[1]))) { throw "Suffixe UPN inconnu de l'AD : $($upn.Split('@')[1])" }
+  if ($p.nomSeulement -ne $true -and -not ($suffixes -contains ($upn.Split('@')[1]))) { throw "Suffixe UPN inconnu de l'AD : $($upn.Split('@')[1])" }
 
   $u = Get-ADUser -Identity $cibleSam -Properties adminCount, memberOf, proxyAddresses, mail, DisplayName, 'mS-DS-ConsistencyGuid'
   if ($u.adminCount -eq 1) { throw "Le compte $cibleSam est un compte protégé (administration) : refusé." }
   $avant = @{ sam = $u.SamAccountName; upn = $u.UserPrincipalName; nom = $u.DisplayName; mail = $u.mail; dn = $u.DistinguishedName; actif = $u.Enabled }
+
+  # Mode « nom affiché seulement » : prénom, nom, nom affiché, poste et nom de l'objet (CN).
+  # Identifiant, UPN, adresse mail, mot de passe et groupes ne sont PAS modifiés ; aucun secret n'est lu.
+  if ($p.nomSeulement -eq $true) {
+    $prenom = Couper $p.prenom 64
+    $nom = Couper $p.nom 64
+    $affiche = Couper $(if ("$($p.nomAffiche)".Trim()) { $p.nomAffiche } else { "$prenom $nom" }) 64
+    $maj = @{ Identity = $u; DisplayName = $affiche }
+    $vider = @()
+    if ($prenom) { $maj['GivenName'] = $prenom } else { $vider += 'givenName' }
+    if ($nom) { $maj['Surname'] = $nom } else { $vider += 'sn' }
+    if ("$($p.poste)".Trim()) { $maj['Title'] = (Couper $p.poste 128) }
+    if ("$($p.description)".Trim()) { $maj['Description'] = (Couper $p.description 250) }
+    if ($vider.Count) { $maj['Clear'] = $vider }
+    Set-ADUser @maj
+    $etapes = @(@{ etape = "Nom affiché : $($avant.nom) -> $affiche (identifiant, mail et mot de passe inchangés)"; ok = $true })
+    $ou = ($u.DistinguishedName -replace '^CN=(?:\\,|[^,])+,', '')
+    $cn = $affiche
+    $doublon = Get-ADObject -Filter "Name -eq '$(Q $cn)'" -SearchBase $ou -SearchScope OneLevel
+    if ($doublon -and $doublon.ObjectGUID -ne $u.ObjectGUID) { $cn = Couper "$affiche ($($u.SamAccountName))" 64 }
+    try { Rename-ADObject -Identity $u.DistinguishedName -NewName $cn; $etapes += @{ etape = "Objet renommé : $cn"; ok = $true } }
+    catch { $etapes += @{ etape = "Renommage de l'objet AD"; ok = $false; erreur = (Couper $_.Exception.Message 200) } }
+    $u = Get-ADUser -Identity $u.SID
+    Envoyer @{ ok = $true; serveur = $env:COMPUTERNAME; sam = $u.SamAccountName; upn = $u.UserPrincipalName; dn = $u.DistinguishedName
+      netbios = $dom.NetBIOSName; avant = $avant; synchro = [bool]$u.'mS-DS-ConsistencyGuid'; etapes = $etapes; groupes = @(); nomSeulement = $true }
+    Write-Output "Nom affiché de $($u.SamAccountName) : $affiche."
+    exit 0
+  }
 
   # Le nouvel identifiant / UPN ne doivent appartenir à aucun AUTRE compte
   if ($sam -ne $u.SamAccountName) {

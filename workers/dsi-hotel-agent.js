@@ -2620,6 +2620,7 @@ async function provValider(env, body, auth) {
 async function provValiderReprise(env, body, auth, fiche, t, hotel, quand) {
   const lecture = fiche.ad_lecture || null;
   const c = body.compte || {};
+  if (c.nomSeulement === true) return provValiderNomSeulement(env, body, auth, fiche, t, hotel, quand);
   const faireAd = !!(c.ad && fiche.statut === "prete" && lecture);
   const faireMail = !!body.mail;
   if (!faireAd && !faireMail) return { status: 400, body: { error: "Rien à faire : ni compte Windows (fiche non prête ou décochée), ni Microsoft 365." } };
@@ -2684,6 +2685,41 @@ async function provValiderReprise(env, body, auth, fiche, t, hotel, quand) {
   await ajouterNoteInterne(env, t, "Reprise de compte validée par " + auth.nom + (faireAd ? " — AD : " + compte.cibleSam + " → " + compte.sam + " (" + compte.upn + "), script lancé sur " + adResultat.serveur : "") + (faireMail ? " — Microsoft 365 : " + (compte.ancienMail || "?") + " → " + (compte.mail || "?") : ""));
   console.log(`Oscar : reprise validée par ${auth.user.email} (${t.reference || t.id}) AD=${faireAd} mail=${faireMail}`);
   return { status: 200, body: { ok: true, motDePasse, ad: faireAd ? { sam: compte.sam, upn: compte.upn, serveur: adResultat.serveur, synchro: compte.synchro, ancien: compte.cibleSam } : null, mail: faireMail, compte } };
+}
+
+// « Oui » en mode « nom affiché seulement » : prénom, nom, nom affiché (et poste) du compte AD changent ;
+// identifiant, adresse mail, mot de passe et groupes restent inchangés (aucun secret créé).
+async function provValiderNomSeulement(env, body, auth, fiche, t, hotel, quand) {
+  const lecture = fiche.ad_lecture || null;
+  const c = body.compte || {};
+  if (fiche.statut !== "prete" || !lecture) return { status: 409, body: { error: "La lecture de l'AD n'est pas prête." } };
+  const cible = (lecture.cibles || []).find(x => x && x.sam === String(c.cibleSam || ""));
+  if (!cible) return { status: 400, body: { error: "Choisissez le compte à modifier (parmi ceux trouvés dans l'AD)." } };
+  if (cible.protege || RE_COMPTE_SENSIBLE.test(cible.sam)) return { status: 400, body: { error: "Compte protégé ou réservé : modification refusée (" + cible.sam + ")." } };
+  const compte = { mode: "reprise", nomSeulement: true, cibleSam: cible.sam, sam: cible.sam, upn: cible.upn || "", ancienNom: cible.nom || cible.sam, synchro: !!cible.synchro,
+    prenom: String(c.prenom || "").trim().slice(0, 64), nom: String(c.nom || "").trim().slice(0, 64),
+    nomAffiche: String(c.nomAffiche || "").trim().slice(0, 64), poste: String(c.poste || "").trim().slice(0, 128), mail: "", groupes: [] };
+  if (!compte.nomAffiche) return { status: 400, body: { error: "Nom affiché obligatoire." } };
+  const c2 = await provDc(env, hotel);
+  if (!c2.dc) return { status: 409, body: { error: "Modification AD impossible : " + c2.erreur } };
+  const reserve = await sbJson(env, `provisioning_fiches?ticket_id=eq.${t.id}&decision=is.null`, { method: "PATCH", headers: { Prefer: "return=representation" },
+    body: JSON.stringify({ decision: { choix: "oui", par: auth.nom, le: quand, en_cours: true }, maj_le: quand }) }).catch(() => null);
+  if (!reserve || !reserve.length) return { status: 409, body: { error: "Une décision vient d'être prise sur cette fiche par quelqu'un d'autre." } };
+  let adResultat;
+  try {
+    const s = await provScript(env, "prov_ad_reprendre");
+    const jeton = await provLancer(env, c2.org.id, c2.dc, s, { nomSeulement: true, cibleSam: cible.sam, sam: cible.sam, upn: cible.upn || "x@x.xx",
+      prenom: compte.prenom, nom: compte.nom, nomAffiche: compte.nomAffiche, poste: compte.poste,
+      description: ("Nom modifié par DSI Hotel le " + quand.slice(0, 10) + " (" + (t.reference || "") + ", validé par " + auth.nom + ")").slice(0, 250) }, t.id);
+    adResultat = { jeton, serveur: c2.dc.hostname, lance_le: quand };
+  } catch (e) {
+    await sb(env, `provisioning_fiches?ticket_id=eq.${t.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ decision: null }) }).catch(() => {});
+    return { status: 502, body: { error: "Lancement impossible : " + String((e && e.message) || e).slice(0, 300) } };
+  }
+  await provMajFiche(env, t.id, { statut: "en_creation", ad_resultat: adResultat, m365_resultat: null,
+    decision: { choix: "oui", mode: "reprise", nomSeulement: true, par: auth.nom, le: quand, ad: true, mail: false, compte } });
+  await ajouterNoteInterne(env, t, "Changement du nom affiché validé par " + auth.nom + " — AD : " + cible.sam + " → « " + compte.nomAffiche + " » (identifiant, mail et mot de passe inchangés), script lancé sur " + c2.dc.hostname + ".");
+  return { status: 200, body: { ok: true, motDePasse: null, nomSeulement: true, ad: { sam: cible.sam, upn: cible.upn || "", serveur: c2.dc.hostname, synchro: !!cible.synchro, ancien: cible.sam }, mail: false, compte } };
 }
 
 // « Oui » sur la reprise d'un compte LOCAL : renommage du compte sur le PC (script prov_local_reprendre)
@@ -2762,7 +2798,10 @@ async function provFinaliser(env, ticketId) {
   const l = ["Bonjour, je suis Oscar, l'agent de DSI Hotel.", ""];
   const reprise = d.mode === "reprise";
   const ancienNom = reprise ? ((d.compte && (d.compte.ancienNom || d.compte.cibleSam)) || f.compteAModifier || "l'ancien collaborateur") : "";
-  if (reprise) {
+  if (reprise && d.nomSeulement) {
+    l.push(adOk ? "Le nom affiché de la session " + ((ad && ad.netbios) ? ad.netbios + "\\" : "") + d.compte.sam + " est maintenant « " + nom + " »." : "Le changement du nom affiché de la session " + d.compte.sam + " n'a pas pu être fait ; un technicien reprend la demande.");
+    if (adOk) l.push("- L'identifiant de connexion et le mot de passe ne changent pas.", "- Le nouveau nom apparaît à la prochaine ouverture de session Windows (déconnexion puis reconnexion)." + (d.compte.synchro ? " Dans Microsoft 365 (Outlook, Teams), il apparaît d'ici 30 minutes environ." : ""));
+  } else if (reprise) {
     l.push(adOk && mailOk ? "Le compte de " + ancienNom + " a été repris pour " + nom + " :" : "La reprise du compte de " + ancienNom + " pour " + nom + " est en partie faite ; un technicien termine le reste :");
     if (d.ad) l.push(ad && ad.ok ? "- Compte Windows : " + (ad.netbios ? ad.netbios + "\\" : "") + d.compte.sam + " (" + d.compte.upn + ")" : "- Compte Windows : à finaliser par un technicien");
     if (d.mail) {
@@ -2776,17 +2815,17 @@ async function provFinaliser(env, ticketId) {
   else l.push("La création des accès de " + nom + " est en partie faite ; un technicien termine le reste :");
   if (!reprise && d.ad) l.push(ad && ad.ok ? "- Compte Windows : " + (ad.netbios ? ad.netbios + "\\" : "") + d.compte.sam + " (" + d.compte.upn + ")" : "- Compte Windows : à finaliser par un technicien");
   if (!reprise && d.mail) l.push(m && (m.statut === "ok" || m.statut === "partiel") ? "- Adresse mail : " + m.upn + " (active d'ici quelques minutes)" : "- Adresse mail : à finaliser par un technicien");
-  l.push("", "Le mot de passe provisoire vous sera envoyé dans un autre mail, par un lien sécurisé : ce lien est personnel, utilisable une seule fois et valable 1 heure.");
-  const synchroOk = !!(d.compte && d.compte.synchro && d.ad && ad && ad.ok);
+  if (!d.nomSeulement) l.push("", "Le mot de passe provisoire vous sera envoyé dans un autre mail, par un lien sécurisé : ce lien est personnel, utilisable une seule fois et valable 1 heure.");
+  const synchroOk = !d.nomSeulement && !!(d.compte && d.compte.synchro && d.ad && ad && ad.ok);
   // Première connexion : Windows (ChangePasswordAtLogon) et Microsoft 365 (forceChangePasswordNextSignIn) imposent un nouveau mot de passe
   const lu = fiche.ad_lecture || {};
   const longueur = Math.max(d.mail ? 8 : 0, parseInt(lu.mdpLongueurMin, 10) || 0, 8);
-  const ouvertures = [d.ad && ad && ad.ok ? "à l'ouverture de session Windows" : "", d.mail && m && m.statut && m.statut !== "echec" ? "à la connexion à Microsoft 365 (Outlook, Teams, office.com)" : ""].filter(Boolean);
+  const ouvertures = d.nomSeulement ? [] : [d.ad && ad && ad.ok ? "à l'ouverture de session Windows" : "", d.mail && m && m.statut && m.statut !== "echec" ? "à la connexion à Microsoft 365 (Outlook, Teams, office.com)" : ""].filter(Boolean);
   if (synchroOk) l.push("À la première ouverture de session Windows, " + (nom || "le collaborateur") + " saisira le mot de passe provisoire puis choisira son propre mot de passe : au moins " + longueur + " caractères, avec des majuscules, des minuscules, des chiffres et un caractère spécial, sans reprendre son nom." +
     (d.mail ? " Le même mot de passe servira ensuite pour Microsoft 365 (Outlook, Teams) : la synchronisation prend jusqu'à 30 minutes ; en attendant, la messagerie fonctionne avec le mot de passe provisoire." : ""));
   else if (ouvertures.length) l.push("À la première connexion, " + ouvertures.join(" puis ") + ", " + (nom || "le collaborateur") + " devra saisir le mot de passe provisoire puis choisir son propre mot de passe" +
     (ouvertures.length > 1 ? " (une fois pour Windows, une fois pour Microsoft 365)" : "") + " : au moins " + longueur + " caractères, avec des majuscules, des minuscules, des chiffres et un caractère spécial, sans reprendre son nom.");
-  const reste = provReste(f);
+  const reste = d.nomSeulement ? [] : provReste(f);
   if (reste.length) l.push("", "Encore à faire par notre équipe :", ...reste.map(x => "- " + x));
   const corps = l.join("\n");
   const envoi = await repondreAuClient(env, t, hotel, msgs, corps).catch(e => ({ emailOk: false, emailErreur: String(e) }));
@@ -2799,7 +2838,7 @@ async function provFinaliser(env, ticketId) {
     (envoi && envoi.emailOk === false ? " — ⚠ email au demandeur non parti" : ""));
   await provPrevenirEquipe(env, ticketId, statut === "terminee" ? "terminée" : "PARTIELLE — à reprendre",
     "<p>" + texteVersHtml(corps) + "</p>" + (statut !== "terminee" ? "<p><b>À reprendre :</b> " + echapper((ad && ad.erreur) || (m && m.erreur) || groupesKo.map(g => g.sam).join(", ") || "voir la note interne") + "</p>" : "") +
-    "<p>Pensez à envoyer le mot de passe provisoire au demandeur par lien sécurisé (réponse type « Changement PASSWORD », lien valable 1 h) et à fermer le ticket une fois le reste fait.</p>");
+    (d.nomSeulement ? "<p>Nom affiché seulement : pas de mot de passe à envoyer. Pensez à fermer le ticket.</p>" : "<p>Pensez à envoyer le mot de passe provisoire au demandeur par lien sécurisé (réponse type « Changement PASSWORD », lien valable 1 h) et à fermer le ticket une fois le reste fait.</p>"));
   return { statut };
 }
 

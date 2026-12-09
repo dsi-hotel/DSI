@@ -3052,6 +3052,24 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
     }
   };
   // ✅ Oui sur une reprise de poste : compte AD renommé (script sur le DC) puis compte Microsoft 365 renommé, même mot de passe
+  // ✅ Oui en mode « nom affiché seulement » (identifiant, mail, mot de passe et groupes inchangés)
+  const validerNomSeulement = async (t, plan) => {
+    const { a } = plan;
+    if (!confirm("Changer le nom affiché du compte " + a.cibleSam + " en « " + a.nomAffiche + " » ?\n\nL'identifiant de connexion, l'adresse mail, le mot de passe et les groupes ne changent pas.")) return;
+    setProvBusy(true);
+    try {
+      await callOscarProv("/provisioning/valider", {
+        ticketId: t.id, choix: "oui", mail: false, rhConfirme: !!plan.rhConfirme,
+        compte: { ad: true, nomSeulement: true, cibleSam: a.cibleSam, prenom: a.prenom, nom: a.nom, nomAffiche: a.nomAffiche, poste: a.poste },
+      });
+      alert("✅ Changement du nom affiché lancé sur le contrôleur de domaine.\n\nLe résultat arrive dans le fil du ticket d'ici 1 à 2 minutes, et le client est prévenu automatiquement. Aucun mot de passe à transmettre.");
+      loadTicketMsgs(t.id);
+      chargerFicheAd(t.id);
+    } catch (e) {
+      alert("Modification impossible : " + (e.message || e) + "\n\nRien n'a été modifié.");
+    } finally { setProvBusy(false); }
+  };
+
   const validerReprise = async (t, plan) => {
     const { faireAd, faireMail, a, ancienMail, ancienNom } = plan;
     const groupesAd = faireAd ? [...new Set([...Object.values(a.groupesParService || {}).flat(), ...(a.autresGroupes || [])])] : [];
@@ -3227,6 +3245,13 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
           React.createElement('option', { value: "" }, cibles.length ? "— Choisir le compte —" : "Aucun compte trouvé"),
           cibles.map(c => React.createElement('option', { key: c.sam, value: c.sam, disabled: !!c.protege }, (c.nom || c.sam) + " — " + c.sam + (c.upn ? " (" + c.upn + ")" : "") + (c.actif === false ? " · désactivé" : "") + (c.synchro ? " · 🔄 synchronisé" : "") + (c.derniereConnexion ? " · dernière connexion " + c.derniereConnexion : "") + (c.protege ? " · protégé" : "")))));
         if (cible) sectionAd.push(note("Groupes actuels (conservés) : " + ((cible.groupes || []).join(", ") || "aucun"), "#5A6B85", "#EEF2F8", "ga"));
+        sectionAd.push(React.createElement('label', { key: "ns", style: { display: "flex", alignItems: "flex-start", gap: 8, fontSize: 12.5, color: "#1a1a3e", background: a.nomSeulement ? "#EAF6EC" : "#F5F8FC", border: "1px solid " + (a.nomSeulement ? "#B7E0C6" : "#D5DCE8"), borderRadius: 6, padding: "8px 10px", marginBottom: 10, cursor: "pointer", lineHeight: 1.5 } },
+          React.createElement('input', { type: "checkbox", checked: !!a.nomSeulement, onChange: e => setA("nomSeulement", e.target.checked), style: { marginTop: 2 } }),
+          React.createElement('span', null, React.createElement('b', null, "Changer seulement le nom affiché"), " (prénom, nom, nom affiché et poste ci-dessous) : l'identifiant de connexion, l'adresse mail, le mot de passe et les groupes ne changent pas.")));
+      }
+      if (a.faire && !a.nomSeulement) {
+        const cibles = prop.cibles || [];
+        const cible = cibles.find(c => c.sam === a.cibleSam);
         sectionAd.push(React.createElement('label', { key: "lid", style: lbl }, "Nouvel identifiant Windows"));
         sectionAd.push(React.createElement('div', { key: "id", style: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginBottom: 10 } },
           React.createElement('span', { style: { fontSize: 12.5, color: "#555" } }, (lecture.netbios || "") + "\\"),
@@ -3251,6 +3276,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
         if (cible && cible.synchro) sectionAd.push(note((aligne ? "🔄 " : "⚠️ ") + "Compte synchronisé avec Microsoft 365 : le renommage et la nouvelle adresse sont faits dans l'AD ; Microsoft 365 suit au prochain cycle Entra Connect (30 min max)." + (aligne ? "" : " L'identifiant doit être identique à la nouvelle adresse (" + a.mail + ")."), aligne ? "#2B6CB0" : "#C53030", aligne ? "#EBF4FF" : "#FDECEC", "sy"));
         manqueAd = !a.cibleSam ? "choisissez le compte à reprendre" : !/^[A-Za-z0-9][A-Za-z0-9._-]{0,19}$/.test(a.sam || "") ? "identifiant Windows invalide" : !a.suffixe ? "suffixe UPN" : !aligne ? "identifiant ≠ nouvelle adresse (compte synchronisé)" : "";
       }
+      if (a.faire && a.nomSeulement) manqueAd = !a.cibleSam ? "choisissez le compte à modifier" : !String(a.nomAffiche || "").trim() ? "nom affiché" : "";
     }
     const faireAd = !!(adPret && a && a.faire);
 
@@ -3275,12 +3301,13 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
         React.createElement('div', null, React.createElement('label', { style: lbl }, "Nouvelle adresse mail"), React.createElement('input', { value: a.mail, onChange: e => setA("mail", e.target.value.trim()), placeholder: "prenom.nom@domaine", style: champ })),
         React.createElement('div', null, React.createElement('label', { style: lbl }, "Poste"), React.createElement('input', { value: a.poste, onChange: e => setA("poste", e.target.value), style: champ }))));
     }
-    const faireMail = !!(mailPossible && mailFaire);
+    const nomSeul = !!(a && a.faire && a.nomSeulement && adPret);
+    const faireMail = !nomSeul && !!(mailPossible && mailFaire);
     const domOk = !a || !a.mail || !(d.domaines || []).length || (d.domaines || []).some(x => x.nom === String(a.mail).split("@")[1]);
     const manqueMail = !a ? "" : !/^[a-z0-9._-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(a.mail || "") ? "nouvelle adresse mail" : (faireMail && !domOk) ? "domaine de l'adresse absent du tenant" : !String(a.nomAffiche || "").trim() ? "nom affiché" : "";
 
     const reste = (fadData && fadData.reste) || [];
-    const manque = !rhOk ? (parMail ? "cochez la validation RH / direction" : "en attente de validation RH / direction") : (!faireAd && !faireMail) ? "rien à faire" : (faireAd && manqueAd) ? manqueAd : manqueMail;
+    const manque = !rhOk ? (parMail ? "cochez la validation RH / direction" : "en attente de validation RH / direction") : (!faireAd && !faireMail) ? "rien à faire" : (faireAd && manqueAd) ? manqueAd : nomSeul ? "" : manqueMail;
     return boite(
       intro, blocValidation,
       titreSection("🪟 Compte Windows (AD)", adPret && a && coche(!!a.faire, v => setA("faire", v), "Reprendre le compte Windows")),
@@ -3292,7 +3319,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
       React.createElement('div', { style: { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", justifyContent: "flex-end", marginTop: 12, paddingTop: 10, borderTop: "1px solid #DCE6F4" } },
         manque && React.createElement('span', { style: { fontSize: 11.5, color: "#8A6D1F" } }, "Pour valider : " + manque),
         fiche && React.createElement('button', { onClick: () => refuserCreation(t), disabled: provBusy, style: { padding: "9px 16px", background: "white", border: "1px solid #E53E3E", color: "#C53030", borderRadius: 7, fontSize: 12.5, fontWeight: 700, cursor: provBusy ? "default" : "pointer" } }, "❌ Non"),
-        React.createElement('button', { onClick: () => validerReprise(t, { faireAd, faireMail, a, ancienMail, ancienNom, rhConfirme: parMail && !!rhAtteste[t.id] }), disabled: !!manque || provBusy || !a, style: { padding: "9px 18px", background: manque ? "#B8C4D6" : "#256029", border: "none", color: "white", borderRadius: 7, fontSize: 12.5, fontWeight: 700, cursor: manque || provBusy ? "default" : "pointer", opacity: provBusy ? 0.6 : 1 } }, provBusy ? "Reprise en cours…" : "✅ Oui, reprendre le compte" + (faireAd && faireMail ? " (Windows + Microsoft 365)" : faireAd ? " Windows" : faireMail ? " Microsoft 365" : ""))
+        React.createElement('button', { onClick: () => nomSeul ? validerNomSeulement(t, { a, rhConfirme: parMail && !!rhAtteste[t.id] }) : validerReprise(t, { faireAd, faireMail, a, ancienMail, ancienNom, rhConfirme: parMail && !!rhAtteste[t.id] }), disabled: !!manque || provBusy || !a, style: { padding: "9px 18px", background: manque ? "#B8C4D6" : "#256029", border: "none", color: "white", borderRadius: 7, fontSize: 12.5, fontWeight: 700, cursor: manque || provBusy ? "default" : "pointer", opacity: provBusy ? 0.6 : 1 } }, provBusy ? "En cours…" : nomSeul ? "✅ Oui, changer le nom affiché" : "✅ Oui, reprendre le compte" + (faireAd && faireMail ? " (Windows + Microsoft 365)" : faireAd ? " Windows" : faireMail ? " Microsoft 365" : ""))
       )
     );
   };

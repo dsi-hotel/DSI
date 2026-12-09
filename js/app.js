@@ -2900,6 +2900,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   const [provFiltreGroupes, setProvFiltreGroupes] = useState("");
   const [ficheAd, setFicheAd] = useState({});          // { ticketId: { loading, err, data: { concerne, fiche, hotel, reste, memo } } }
   const [adForm, setAdForm] = useState(null);           // saisie AD du ticket ouvert
+  const [rhAtteste, setRhAtteste] = useState({});        // demande reçue par mail : validation RH attestée par le technicien (par ticket)
   const [mailFaire, setMailFaire] = useState(true);
   // Demande du formulaire « Arrivée collaborateur », ou reprise de poste demandée par mail et remplie par Oscar
   const estTicketArrivee = (t) => !!t && (/Arrivée collaborateur/i.test(String(t.subject || "")) || t.form_tpl === "arrivee" || !!(t.donnees_formulaire && t.donnees_formulaire.template === "arrivee"));
@@ -3056,7 +3057,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
     setProvBusy(true);
     try {
       const r = await callOscarProv("/provisioning/valider", {
-        ticketId: t.id, choix: "oui", mail: faireMail,
+        ticketId: t.id, choix: "oui", mail: faireMail, rhConfirme: !!plan.rhConfirme,
         compte: { ad: faireAd, cibleSam: a.cibleSam, sam: String(a.sam || "").trim(), suffixe: a.suffixe, groupesParService: a.groupesParService, autresGroupes: a.autresGroupes,
           prenom: a.prenom, nom: a.nom, nomAffiche: a.nomAffiche, poste: a.poste, mail: String(a.mail || "").trim().toLowerCase() },
       });
@@ -3081,6 +3082,24 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
     } finally {
       setProvBusy(false);
     }
+  };
+
+  // ✅ Oui sur la reprise d'un compte LOCAL (PC sans Active Directory)
+  const validerRepriseLocal = async (t, plan) => {
+    const { a, poste, ancienNom } = plan;
+    if (!confirm("Reprendre le compte local du PC " + (poste || "") + " ?\n\n• Ancien : " + (ancienNom || a.cibleSam) + " (compte " + a.cibleSam + ")\n• Nouveau : " + a.nomAffiche + " (compte " + a.sam + ")\n\nLe compte est renommé (fichiers et dossier du PC conservés). Le mot de passe provisoire s'affichera une seule fois.")) return;
+    setProvBusy(true);
+    try {
+      const r = await callOscarProv("/provisioning/valider", {
+        ticketId: t.id, choix: "oui", mail: false, rhConfirme: !!plan.rhConfirme,
+        compte: { ad: true, local: true, cibleSam: a.cibleSam, sam: String(a.sam || "").trim(), prenom: a.prenom, nom: a.nom, nomAffiche: a.nomAffiche, poste: a.poste },
+      });
+      setProvResultat({ ticketId: t.id, reprise: true, synchro: false, motDePasse: r.motDePasse, ad: r.ad, m365: null, m365Err: null, statut: "ok" });
+      loadTicketMsgs(t.id);
+      chargerFicheAd(t.id);
+    } catch (e) {
+      alert("Reprise impossible : " + (e.message || e) + "\n\nRien n'a été modifié.");
+    } finally { setProvBusy(false); }
   };
 
   // ❌ Non
@@ -3129,7 +3148,51 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
     const setA = (cle, v) => setAdForm(prev => ({ ...prev, [cle]: v }));
     const lecture = fiche && fiche.ad_lecture;
     const intro = note("🔁 Reprise de poste : " + (form.nom || prop.nomAffiche || "le nouveau collaborateur") + " reprend le compte de " + (ancienNom || ancienMail || "l'ancien collaborateur") + ". Le même compte est renommé (mails et fichiers conservés), l'ancienne adresse reste en alias, les sessions et la double authentification de l'ancien sont retirées.", "#1F4E8C", "#E8F0FB", "r-i");
-    const blocValidation = !valide && note(val && val.status === "refused" ? "⛔ Demande refusée par " + (val.validateur_email || "le validateur") + "." : "⏳ En attente de validation par " + ((val && val.validateur_email) || "le RH / la direction") + ". « Oui » sera actif après validation.", val && val.status === "refused" ? "#C53030" : "#8A6D1F", val && val.status === "refused" ? "#FDECEC" : "#FFFBEB", "r-v");
+    // Demande reçue par mail et remplie par Oscar : pas de validation dans le portail, le technicien atteste l'avoir reçue
+    const parMail = !!(fadData && fadData.prepareParOscar) && !val;
+    const rhOk = valide || (parMail && !!rhAtteste[t.id]);
+    const blocValidation = parMail
+      ? React.createElement('label', { key: "r-v", style: { display: "flex", alignItems: "flex-start", gap: 8, fontSize: 12, color: rhOk ? "#256029" : "#8A6D1F", background: rhOk ? "#EAF6EC" : "#FFFBEB", borderRadius: 6, padding: "8px 10px", marginBottom: 8, lineHeight: 1.5, cursor: "pointer" } },
+          React.createElement('input', { type: "checkbox", checked: !!rhAtteste[t.id], onChange: e => setRhAtteste(prev => ({ ...prev, [t.id]: e.target.checked })), style: { marginTop: 2 } }),
+          "Demande reçue par mail (remplie par Oscar) : j'ai vérifié la validation écrite du service RH / de la direction de l'hôtel. « Oui » sera actif une fois coché (tracé dans le ticket).")
+      : (!valide && note(val && val.status === "refused" ? "⛔ Demande refusée par " + (val.validateur_email || "le validateur") + "." : "⏳ En attente de validation par " + ((val && val.validateur_email) || "le RH / la direction") + ". « Oui » sera actif après validation.", val && val.status === "refused" ? "#C53030" : "#8A6D1F", val && val.status === "refused" ? "#FDECEC" : "#FFFBEB", "r-v"));
+
+    // ---------- Reprise d'un compte LOCAL (PC sans Active Directory) ----------
+    if (prop.mode === "reprise_local") {
+      const posteNom = (prop.poste && prop.poste.hostname) || (lecture && lecture.serveur) || (fiche && fiche.ad_resultat && fiche.ad_resultat.serveur) || "le PC";
+      const sec = [];
+      let pret = false, manqueL = "";
+      if (!fiche || fiche.statut === "lecture") {
+        sec.push(note("⏳ Oscar lit les comptes locaux du PC " + posteNom + " (lecture seule)…", "#8A6D1F", "#FFFBEB", "l-l"));
+        if (fiche && Date.now() - new Date(fiche.maj_le).getTime() > 10 * 60000) sec.push(React.createElement('button', { key: "l-r", onClick: () => preparerFicheAd(t), disabled: provBusy, style: petitBtn }, "Pas de réponse : relancer la lecture"));
+      } else if (fiche.statut === "erreur") {
+        sec.push(note("❌ " + (fiche.erreur || ""), "#C53030", "#FDECEC", "l-e"));
+        sec.push(React.createElement('button', { key: "l-r", onClick: () => preparerFicheAd(t), disabled: provBusy, style: petitBtn }, "Relancer la lecture du PC"));
+      } else if (fiche.statut === "prete" && a) {
+        pret = true;
+        (prop.alertes || []).forEach((x, i) => sec.push(note("⚠️ " + x, "#8A6D1F", "#FFFBEB", "al" + i)));
+        const cibles = prop.cibles || [];
+        sec.push(React.createElement('label', { key: "lc", style: lbl }, "Compte local à reprendre (ancien collaborateur)"));
+        sec.push(React.createElement('select', { key: "c", value: a.cibleSam, onChange: e => setA("cibleSam", e.target.value), style: { ...champ, marginBottom: 10, borderColor: a.cibleSam ? "#D5DCE8" : "#F0B429" } },
+          React.createElement('option', { value: "" }, cibles.length ? "— Choisir le compte —" : "Aucun compte trouvé"),
+          cibles.map(c => React.createElement('option', { key: c.sam, value: c.sam, disabled: !!c.protege }, (c.nom || c.sam) + " — " + c.sam + (c.actif === false ? " · désactivé" : "") + (c.connecte ? " · session ouverte" : "") + (c.derniereConnexion ? " · dernière connexion " + c.derniereConnexion : "") + (c.admin ? " · administrateur (refusé)" : c.protege ? " · système" : "")))));
+        sec.push(React.createElement('div', { key: "nl", style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1.4fr", gap: 8, marginBottom: 10 } },
+          React.createElement('div', null, React.createElement('label', { style: lbl }, "Nouveau nom du compte"), React.createElement('div', { style: { display: "flex", alignItems: "center", gap: 4 } },
+            React.createElement('span', { style: { fontSize: 12.5, color: "#555" } }, posteNom + "\\"), React.createElement('input', { value: a.sam, maxLength: 20, onChange: e => setA("sam", e.target.value.replace(/\s/g, "")), style: champ }))),
+          React.createElement('div', null, React.createElement('label', { style: lbl }, "Nom complet affiché"), React.createElement('input', { value: a.nomAffiche, onChange: e => setA("nomAffiche", e.target.value), style: champ }))));
+        manqueL = !a.cibleSam ? "choisissez le compte à reprendre" : !/^[A-Za-z0-9][A-Za-z0-9._-]{0,19}$/.test(a.sam || "") ? "nom de compte invalide" : !String(a.nomAffiche || "").trim() ? "nom complet" : "";
+      }
+      const manque = !rhOk ? (parMail ? "cochez la validation RH / direction" : "en attente de validation RH / direction") : !pret ? "fiche pas encore prête" : manqueL;
+      return boite(
+        note("🔁 Reprise de session sur le PC " + posteNom + " (compte local, hôtel sans Active Directory) : " + (prop.nomAffiche || "le nouveau collaborateur") + " reprend la session de " + (ancienNom || "l'ancien collaborateur") + ". Le même compte est renommé, ses fichiers sont conservés.", "#1F4E8C", "#E8F0FB", "r-i"),
+        blocValidation,
+        titreSection("💻 Compte local du PC " + posteNom),
+        ...sec,
+        React.createElement('div', { style: { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", justifyContent: "flex-end", marginTop: 12, paddingTop: 10, borderTop: "1px solid #DCE6F4" } },
+          manque && React.createElement('span', { style: { fontSize: 11.5, color: "#8A6D1F" } }, "Pour valider : " + manque),
+          fiche && React.createElement('button', { onClick: () => refuserCreation(t), disabled: provBusy, style: { padding: "9px 16px", background: "white", border: "1px solid #E53E3E", color: "#C53030", borderRadius: 7, fontSize: 12.5, fontWeight: 700, cursor: provBusy ? "default" : "pointer" } }, "❌ Non"),
+          React.createElement('button', { onClick: () => validerRepriseLocal(t, { a, poste: posteNom, ancienNom, rhConfirme: parMail && !!rhAtteste[t.id] }), disabled: !!manque || provBusy || !a, style: { padding: "9px 18px", background: manque ? "#B8C4D6" : "#256029", border: "none", color: "white", borderRadius: 7, fontSize: 12.5, fontWeight: 700, cursor: manque || provBusy ? "default" : "pointer", opacity: provBusy ? 0.6 : 1 } }, provBusy ? "Reprise en cours…" : "✅ Oui, reprendre le compte local")));
+    }
 
     // --- Compte Windows ---
     const sectionAd = [];
@@ -3209,7 +3272,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
     const manqueMail = !a ? "" : !/^[a-z0-9._-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(a.mail || "") ? "nouvelle adresse mail" : (faireMail && !domOk) ? "domaine de l'adresse absent du tenant" : !String(a.nomAffiche || "").trim() ? "nom affiché" : "";
 
     const reste = (fadData && fadData.reste) || [];
-    const manque = !valide ? "en attente de validation RH / direction" : (!faireAd && !faireMail) ? "rien à faire" : (faireAd && manqueAd) ? manqueAd : manqueMail;
+    const manque = !rhOk ? (parMail ? "cochez la validation RH / direction" : "en attente de validation RH / direction") : (!faireAd && !faireMail) ? "rien à faire" : (faireAd && manqueAd) ? manqueAd : manqueMail;
     return boite(
       intro, blocValidation,
       titreSection("🪟 Compte Windows (AD)", adPret && a && coche(!!a.faire, v => setA("faire", v), "Reprendre le compte Windows")),
@@ -3221,7 +3284,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
       React.createElement('div', { style: { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", justifyContent: "flex-end", marginTop: 12, paddingTop: 10, borderTop: "1px solid #DCE6F4" } },
         manque && React.createElement('span', { style: { fontSize: 11.5, color: "#8A6D1F" } }, "Pour valider : " + manque),
         fiche && React.createElement('button', { onClick: () => refuserCreation(t), disabled: provBusy, style: { padding: "9px 16px", background: "white", border: "1px solid #E53E3E", color: "#C53030", borderRadius: 7, fontSize: 12.5, fontWeight: 700, cursor: provBusy ? "default" : "pointer" } }, "❌ Non"),
-        React.createElement('button', { onClick: () => validerReprise(t, { faireAd, faireMail, a, ancienMail, ancienNom }), disabled: !!manque || provBusy || !a, style: { padding: "9px 18px", background: manque ? "#B8C4D6" : "#256029", border: "none", color: "white", borderRadius: 7, fontSize: 12.5, fontWeight: 700, cursor: manque || provBusy ? "default" : "pointer", opacity: provBusy ? 0.6 : 1 } }, provBusy ? "Reprise en cours…" : "✅ Oui, reprendre le compte" + (faireAd && faireMail ? " (Windows + Microsoft 365)" : faireAd ? " Windows" : faireMail ? " Microsoft 365" : ""))
+        React.createElement('button', { onClick: () => validerReprise(t, { faireAd, faireMail, a, ancienMail, ancienNom, rhConfirme: parMail && !!rhAtteste[t.id] }), disabled: !!manque || provBusy || !a, style: { padding: "9px 18px", background: manque ? "#B8C4D6" : "#256029", border: "none", color: "white", borderRadius: 7, fontSize: 12.5, fontWeight: 700, cursor: manque || provBusy ? "default" : "pointer", opacity: provBusy ? 0.6 : 1 } }, provBusy ? "Reprise en cours…" : "✅ Oui, reprendre le compte" + (faireAd && faireMail ? " (Windows + Microsoft 365)" : faireAd ? " Windows" : faireMail ? " Microsoft 365" : ""))
       )
     );
   };

@@ -1800,7 +1800,10 @@ async function traiterTicket(env, ticketId) {
     if (nouveau && net(rp.nouveau_nom) && (ancien || ancienMail) && !f0.template) {
       const form = { template: "arrivee", typeDemande: "Modification", compteAModifier: ancien || ancienMail, ancienMail,
         nom: nouveau, poste: net(rp.nouveau_poste), nouveauMail: /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(net(rp.nouveau_mail)) ? net(rp.nouveau_mail).toLowerCase() : "",
-        services: [], prepare_par_oscar: true, ancienIdentifiant: net(rp.ancien_identifiant) };
+        services: [], prepare_par_oscar: true, ancienIdentifiant: net(rp.ancien_identifiant),
+        // PC cité (sert à la reprise d'un compte LOCAL quand l'hôtel n'a pas d'Active Directory)
+        posteDeviceId: (a.ninja.identification && a.ninja.identification.deviceId) ? String(a.ninja.identification.deviceId) : "",
+        posteHostname: (a.ninja.identification && a.ninja.identification.hostname) ? String(a.ninja.identification.hostname).toUpperCase() : "" };
       await sb(env, `tickets?id=eq.${t.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ donnees_formulaire: form }) });
       t.donnees_formulaire = form;
       if (estReprise(t)) {
@@ -2304,6 +2307,60 @@ async function provLancer(env, orgId, dc, s, params, ticketId) {
   return jeton;
 }
 
+// ---- Reprise d'un compte LOCAL (PC sans Active Directory) ----
+// Lancement d'un script du circuit sur le PC cité (jamais un serveur), paramètres JSON en base64
+async function provLancerPc(env, orgId, poste, s, params, ticketId) {
+  const d = await ninjaGet(env, "/v2/device/" + encodeURIComponent(poste.deviceId));
+  if (String(d.organizationId) !== String(orgId)) throw new Error("Le PC n'appartient pas à l'hôtel du ticket");
+  const nom = nomCourt(d.systemName || d.dnsName || d.displayName);
+  if (poste.hostname && nom !== String(poste.hostname).toUpperCase() && String(d.displayName || "").trim().toUpperCase() !== String(poste.hostname).toUpperCase())
+    throw new Error("Appareil cible inattendu (" + nom + " au lieu de " + poste.hostname + ") : lancement refusé");
+  if (osServeur(d) || String(d.nodeClass || "").toUpperCase() === "WINDOWS_SERVER") throw new Error("Appareil cible : serveur — la reprise de compte local ne vise qu'un PC");
+  if (d.offline !== false) throw Object.assign(new Error("PC " + nom + " hors ligne dans NinjaOne : allumez-le puis relancez"), { status: 409 });
+  const trouve = scriptDuCatalogue(await catalogueNinja(env), s);
+  if (trouve.erreur) throw new Error(trouve.erreur + " (créez le script dans NinjaOne)");
+  const jeton = nouveauJeton();
+  await sbJson(env, "agent_resultats", { method: "POST", headers: { Prefer: "return=minimal" },
+    body: JSON.stringify({ jeton, cle: s.cle, ticket_id: ticketId, device_id: String(poste.deviceId) }) });
+  const base = String(env.AGENT_URL || AGENT_URL_DEFAUT).trim().replace(/\/+$/, "");
+  const parametres = `-Callback ${base}/callback -Token ${jeton} -ParamsB64 ` + bytesToB64(new TextEncoder().encode(JSON.stringify(params)));
+  const lancer = jt => fetch(jt.host + "/v2/device/" + encodeURIComponent(poste.deviceId) + "/script/run", {
+    method: "POST", headers: { Authorization: "Bearer " + jt.token, "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ type: "SCRIPT", id: trouve.id, runAs: "system", parameters: parametres }),
+  });
+  let g = await ninjaToken(env);
+  let res = await lancer(g);
+  if (res.status === 401) { ninjaCache = null; g = await ninjaToken(env); res = await lancer(g); }
+  if (!res.ok) throw new Error("NinjaOne " + res.status + " " + (await res.text().catch(() => "")).slice(0, 160));
+  console.log(`Oscar : script « ${s.ninja_script_nom} » lancé sur le PC ${nom} (ticket ${ticketId})`);
+  return { jeton, hostname: nom };
+}
+function provNorm(v) { return String(v || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(); }
+// Proposition de reprise locale d'après la lecture du PC : compte local à reprendre, nouveau nom de compte
+function provPropositionLocal(fiche, lecture) {
+  const id = fiche.proposition || {};
+  const alertes = [];
+  const comptes = (Array.isArray(lecture.comptes) ? lecture.comptes : []).filter(c => c && c.sam);
+  const cibles = comptes.map(c => ({ sam: c.sam, nom: c.nomComplet || c.sam, actif: c.actif, protege: !!(c.systeme || c.admin), admin: !!c.admin,
+    derniereConnexion: c.derniereConnexion || null, profil: !!c.profil, connecte: !!c.connecte }));
+  const an = id.ancien || {};
+  const cleNom = provNorm([an.prenom, an.nom].filter(Boolean).join(" ") || an.libelle);
+  const parSam = an.sam ? cibles.filter(c => c.sam.toLowerCase() === an.sam.toLowerCase()) : [];
+  const parNom = cleNom ? cibles.filter(c => { const n = provNorm(c.nom), s2 = provNorm(c.sam.replace(/[._-]/g, " "));
+    return cleNom.split(" ").filter(m => m.length >= 3).every(m => n.includes(m) || s2.includes(m)); }) : [];
+  const utiles = cibles.filter(c => !c.protege && c.actif !== false);
+  let cible = parSam.length === 1 ? parSam[0] : parNom.length === 1 ? parNom[0] : (utiles.length === 1 ? utiles[0] : null);
+  if (!cibles.length) alertes.push("Aucun compte local lu sur " + (lecture.serveur || "le PC") + ".");
+  else if (!cible) alertes.push("Plusieurs comptes locaux possibles : choisissez celui de l'ancien collaborateur.");
+  if (cible && cible.protege) { alertes.push("Le compte " + cible.sam + " est un compte " + (cible.admin ? "administrateur" : "système") + " du PC : reprise automatique refusée (à faire à la main)."); cible = null; }
+  if (lecture.domaine) alertes.push("Ce PC est membre du domaine " + lecture.domaine + " : vérifiez que la session à reprendre est bien un compte LOCAL.");
+  const pris = new Set(comptes.map(c => c.sam.toLowerCase()));
+  const sam = (id.candidats || []).map(x => x.slice(0, 20)).find(c => !pris.has(c.toLowerCase()) || (cible && c.toLowerCase() === cible.sam.toLowerCase())) || "";
+  if (!sam) alertes.push("Aucun nom de compte proposé n'est libre sur ce PC : saisissez-en un.");
+  alertes.push("Compte local : seul ce PC est concerné (pas de messagerie). Le dossier C:\\Users\\" + (cible ? cible.sam : "…") + " et les fichiers sont conservés.");
+  return Object.assign({}, id, { mode: "reprise_local", cibles, cibleSam: cible ? cible.sam : "", sam, suffixe: "", groupesParService: {}, alertes });
+}
+
 // Étape 1 : fiche + lecture de l'AD (lecture seule)
 async function provPreparer(env, ticketId) {
   const { t, hotel } = await chargerTicket(env, ticketId);
@@ -2315,6 +2372,24 @@ async function provPreparer(env, ticketId) {
   const id = reprise ? provIdentiteReprise(f) : provIdentite(f);
   const base = { hotel_id: t.hotel_id || null, proposition: id, ad_lecture: null, ad_lu_le: null, ad_jeton: null, erreur: null };
   if (!hotel) { await provMajFiche(env, t.id, { ...base, statut: "erreur", erreur: "Ticket non rattaché à un établissement" }); return { ok: false, erreur: "Ticket non rattaché à un établissement" }; }
+  // Reprise sur un PC cité, hôtel sans contrôleur de domaine : reprise d'un compte LOCAL du PC
+  if (reprise && /^\d+$/.test(String(f.posteDeviceId || ""))) {
+    try {
+      const c0 = await provDc(env, hotel);
+      if (!c0.dc && c0.org) {
+        const poste = { deviceId: String(f.posteDeviceId), hostname: String(f.posteHostname || "").toUpperCase() };
+        const idL = { ...id, mode: "reprise_local", poste };
+        const s = await provScript(env, "prov_local_lire");
+        const r = await provLancerPc(env, c0.org.id, poste, s, { cible: id.ancien }, t.id);
+        await provMajFiche(env, t.id, { ...base, proposition: idL, statut: "lecture", ad_jeton: r.jeton, ad_resultat: { serveur: r.hostname, local: true } });
+        return { ok: true, statut: "lecture", serveur: r.hostname, local: true };
+      }
+    } catch (e) {
+      const m = String((e && e.message) || e).slice(0, 400);
+      await provMajFiche(env, t.id, { ...base, proposition: { ...id, mode: "reprise_local", poste: { deviceId: String(f.posteDeviceId), hostname: String(f.posteHostname || "") } }, statut: "erreur", erreur: "Lecture des comptes locaux du PC impossible : " + m });
+      return { ok: false, erreur: m };
+    }
+  }
   const hs = await sbJson(env, `hotels?id=eq.${hotel.id}&select=provisioning_ad`).catch(() => null);
   if (!(hs && hs[0] && hs[0].provisioning_ad)) { await provMajFiche(env, t.id, { ...base, statut: "ad_inactif" }); return { ok: true, statut: "ad_inactif" }; }
   try {
@@ -2337,6 +2412,16 @@ async function provRetour(env, ligne) {
   const fiche = uuidValide(ticketId) ? await provFiche(env, ticketId) : null;
   if (!fiche) return;
   const r = ligne.resultat || {};
+  if (ligne.cle === "prov_local_lire") {
+    if (fiche.ad_jeton !== ligne.jeton || fiche.decision) return;
+    if (!r.ok) { await provMajFiche(env, ticketId, { statut: "erreur", erreur: "Lecture des comptes locaux : " + String(r.erreur || "échec").slice(0, 400) }); return; }
+    const lecture = { ...r, local: true }; delete lecture.jeton;
+    const prop = provPropositionLocal(fiche, lecture);
+    await provMajFiche(env, ticketId, { statut: "prete", ad_lecture: lecture, ad_lu_le: new Date().toISOString(), proposition: prop, erreur: null });
+    await provPrevenirEquipe(env, ticketId, "prête à valider", "Oscar a préparé la reprise du compte LOCAL <b>" + echapper(prop.cibleSam || "?") + "</b> du PC " + echapper(r.serveur || "") +
+      " pour <b>" + echapper(prop.nomAffiche || "") + "</b> (nouveau nom de compte " + echapper(prop.sam || "?") + "). Vérifiez la validation RH / direction, puis ouvrez le ticket et répondez Oui / Non.");
+    return;
+  }
   if (ligne.cle === "prov_ad_lire") {
     if (fiche.ad_jeton !== ligne.jeton || fiche.decision) return; // lecture périmée
     if (!r.ok) { await provMajFiche(env, ticketId, { statut: "erreur", erreur: "Lecture de l'AD : " + String(r.erreur || "échec").slice(0, 400) }); return; }
@@ -2350,7 +2435,7 @@ async function provRetour(env, ligne) {
       : "Oscar a préparé le compte <b>" + echapper(prop.sam || "?") + "</b> (" + echapper(prop.nomAffiche || "") + ") à partir de l'AD de " + echapper(r.serveur || "") + ". Ouvrez le ticket et répondez Oui / Non.");
     return;
   }
-  if (ligne.cle === "prov_ad_creer" || ligne.cle === "prov_ad_reprendre") {
+  if (ligne.cle === "prov_ad_creer" || ligne.cle === "prov_ad_reprendre" || ligne.cle === "prov_local_reprendre") {
     let f2 = fiche;
     if (!f2.ad_resultat || f2.ad_resultat.jeton !== ligne.jeton) { await new Promise(ok => setTimeout(ok, 4000)); f2 = await provFiche(env, ticketId); }
     if (!f2 || !f2.ad_resultat || f2.ad_resultat.jeton !== ligne.jeton) return;
@@ -2421,7 +2506,13 @@ async function provValider(env, body, auth) {
 
   // Validation RH / direction obligatoire
   const v = await sbJson(env, `ticket_validations?ticket_id=eq.${t.id}&select=status,validateur_email&order=created_at.desc&limit=1`).catch(() => []);
-  if (!(v && v[0] && v[0].status === "validated")) return { status: 400, body: { error: "La demande n'est pas encore validée par le RH / la direction." } };
+  const fT = provFormulaire(t);
+  // Demande reçue par mail (remplie par Oscar) : pas de circuit de validation du portail ; le technicien atteste
+  // avoir reçu la validation écrite du RH / de la direction (tracé dans la note interne et la décision).
+  const rhAtteste = !(v && v[0]) && fT.prepare_par_oscar === true && body.rhConfirme === true;
+  if (!(v && v[0] && v[0].status === "validated") && !rhAtteste) return { status: 400, body: { error: fT.prepare_par_oscar ? "Cochez « Validation RH / direction reçue » après avoir vérifié la validation écrite de l'hôtel." : "La demande n'est pas encore validée par le RH / la direction." } };
+  if (rhAtteste) await ajouterNoteInterne(env, t, "Validation RH / direction attestée par " + auth.nom + " (demande reçue par mail).");
+  if (fiche.proposition && fiche.proposition.mode === "reprise_local") return provValiderRepriseLocal(env, body, auth, fiche, t, hotel, quand);
   if (fiche.proposition && fiche.proposition.mode === "reprise") return provValiderReprise(env, body, auth, fiche, t, hotel, quand);
 
   const f = provFormulaire(t);
@@ -2573,6 +2664,50 @@ async function provValiderReprise(env, body, auth, fiche, t, hotel, quand) {
   return { status: 200, body: { ok: true, motDePasse, ad: faireAd ? { sam: compte.sam, upn: compte.upn, serveur: adResultat.serveur, synchro: compte.synchro, ancien: compte.cibleSam } : null, mail: faireMail, compte } };
 }
 
+// « Oui » sur la reprise d'un compte LOCAL : renommage du compte sur le PC (script prov_local_reprendre)
+async function provValiderRepriseLocal(env, body, auth, fiche, t, hotel, quand) {
+  const lecture = fiche.ad_lecture || null;
+  if (fiche.statut !== "prete" || !lecture) return { status: 409, body: { error: "La lecture des comptes du PC n'est pas prête." } };
+  const c = body.compte || {};
+  const cible = (fiche.proposition.cibles || []).find(x => x && x.sam === String(c.cibleSam || ""));
+  if (!cible) return { status: 400, body: { error: "Choisissez le compte local à reprendre." } };
+  if (cible.protege) return { status: 400, body: { error: "Compte administrateur ou système du PC : reprise refusée (" + cible.sam + ")." } };
+  const sam = String(c.sam || "").trim();
+  if (!RE_SAM.test(sam) || RE_COMPTE_SENSIBLE.test(sam)) return { status: 400, body: { error: "Nom de compte invalide ou réservé : " + sam } };
+  const pris = (lecture.comptes || []).some(x => x && String(x.sam).toLowerCase() === sam.toLowerCase() && String(x.sam).toLowerCase() !== cible.sam.toLowerCase());
+  if (pris) return { status: 400, body: { error: "Le nom " + sam + " est déjà utilisé par un autre compte de ce PC." } };
+  const compte = { mode: "reprise", local: true, cibleSam: cible.sam, ancienNom: cible.nom || cible.sam, sam, upn: "compte local du PC " + (lecture.serveur || ""),
+    prenom: String(c.prenom || "").trim().slice(0, 64), nom: String(c.nom || "").trim().slice(0, 64),
+    nomAffiche: String(c.nomAffiche || "").trim().slice(0, 64), poste: String(c.poste || "").trim().slice(0, 128), synchro: false, mail: "" };
+  if (!compte.nomAffiche) return { status: 400, body: { error: "Nom complet obligatoire." } };
+  const poste = fiche.proposition.poste || {};
+  const org = await organisationDeLHotel(env, hotel);
+  if (!org) return { status: 409, body: { error: "Organisation NinjaOne introuvable pour l'hôtel." } };
+
+  const reserve = await sbJson(env, `provisioning_fiches?ticket_id=eq.${t.id}&decision=is.null`, { method: "PATCH", headers: { Prefer: "return=representation" },
+    body: JSON.stringify({ decision: { choix: "oui", par: auth.nom, le: quand, en_cours: true }, maj_le: quand }) }).catch(() => null);
+  if (!reserve || !reserve.length) return { status: 409, body: { error: "Une décision vient d'être prise sur cette fiche par quelqu'un d'autre." } };
+  const liberer = () => sb(env, `provisioning_fiches?ticket_id=eq.${t.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ decision: null }) }).catch(() => {});
+  const motDePasse = provMotDePasse(lecture.mdpLongueurMin);
+  await sbJson(env, "provisioning_secrets?on_conflict=ticket_id", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+    body: JSON.stringify({ ticket_id: t.id, secret_chiffre: await chiffrer(env, motDePasse), cree_le: quand }) });
+  let adResultat;
+  try {
+    const s = await provScript(env, "prov_local_reprendre");
+    const r = await provLancerPc(env, org.id, poste, s, { cible: cible.sam, nom: sam, nomComplet: compte.nomAffiche,
+      description: ("Repris par DSI Hotel le " + quand.slice(0, 10) + " (" + (t.reference || "") + ", ex " + cible.sam + ", validé par " + auth.nom + ")").slice(0, 48) }, t.id);
+    adResultat = { jeton: r.jeton, serveur: r.hostname, lance_le: quand, local: true };
+  } catch (e) {
+    await sb(env, `provisioning_secrets?ticket_id=eq.${t.id}`, { method: "DELETE" }).catch(() => {});
+    await liberer();
+    return { status: 502, body: { error: "Lancement de la reprise sur le PC impossible : " + String((e && e.message) || e).slice(0, 300) } };
+  }
+  await provMajFiche(env, t.id, { statut: "en_creation", ad_resultat: adResultat, m365_resultat: null,
+    decision: { choix: "oui", mode: "reprise", local: true, par: auth.nom, le: quand, ad: true, mail: false, compte, rh_atteste: body.rhConfirme === true } });
+  await ajouterNoteInterne(env, t, "Reprise de compte local validée par " + auth.nom + " — " + adResultat.serveur + " : " + cible.sam + " → " + sam + " (" + compte.nomAffiche + "), script lancé.");
+  return { status: 200, body: { ok: true, motDePasse, ad: { sam, upn: compte.upn, serveur: adResultat.serveur, synchro: false, ancien: cible.sam, local: true }, mail: false, compte } };
+}
+
 // Le portail signale le résultat de la création Microsoft 365 (Worker dsi-hotel-provisioning)
 async function provM365Fait(env, body) {
   if (!uuidValide(body.ticketId)) return { status: 400, body: { error: "ticketId invalide" } };
@@ -2613,7 +2748,8 @@ async function provFinaliser(env, ticketId) {
       l.push(okM ? "- Adresse mail : " + (m.upn || d.compte.mail) + (d.compte.ancienMail ? " ; les messages envoyés à l'ancienne adresse " + d.compte.ancienMail + " arrivent toujours dans cette boîte" : "") : "- Adresse mail : à finaliser par un technicien");
       if (okM) l.push("- Les sessions de l'ancien collaborateur (téléphone, webmail) ont été déconnectées et sa double authentification retirée : " + nom + " enregistrera son propre téléphone à la première connexion.");
     }
-    l.push("- Les mails, fichiers et dossiers du poste sont conservés.");
+    if (d.local) l.push("- Il s'agit du compte du PC " + ((ad && ad.serveur) || "") + " : le nom de la session a changé, les fichiers et dossiers de ce PC sont conservés.");
+    else l.push("- Les mails, fichiers et dossiers du poste sont conservés.");
   } else if (adOk && mailOk) l.push("Les accès de " + nom + " sont créés :");
   else l.push("La création des accès de " + nom + " est en partie faite ; un technicien termine le reste :");
   if (!reprise && d.ad) l.push(ad && ad.ok ? "- Compte Windows : " + (ad.netbios ? ad.netbios + "\\" : "") + d.compte.sam + " (" + d.compte.upn + ")" : "- Compte Windows : à finaliser par un technicien");
@@ -2649,7 +2785,7 @@ async function provFinaliser(env, ticketId) {
 async function routeProvSecret(env, request) {
   const jeton = String(request.headers.get("X-Job-Token") || "").replace(/[^A-Za-z0-9]/g, "");
   if (jeton.length < 8) return json({ erreur: "jeton manquant" }, env, 400);
-  const rows = await sbJson(env, `agent_resultats?jeton=eq.${jeton}&resultat=is.null&cle=in.(prov_ad_creer,prov_ad_reprendre)&select=ticket_id,cree_le`);
+  const rows = await sbJson(env, `agent_resultats?jeton=eq.${jeton}&resultat=is.null&cle=in.(prov_ad_creer,prov_ad_reprendre,prov_local_reprendre)&select=ticket_id,cree_le`);
   const job = rows && rows[0];
   if (!job || !uuidValide(job.ticket_id) || Date.now() - new Date(job.cree_le).getTime() > 30 * 60000) return json({ erreur: "jeton inconnu ou expiré" }, env, 403);
   // (le jeton n'est peut-être pas encore inscrit dans la fiche : la ligne agent_resultats « prov_ad_creer » du ticket fait foi)
@@ -2673,6 +2809,7 @@ async function routeProvFiche(env, body) {
   const reste = provReste(provFormulaire(t));
   if (reprise) reste.push("Profil Windows et fichiers de l'ancien collaborateur sur les PC : à trier avec l'hôtel si besoin");
   return { status: 200, body: { concerne: estCircuitProv(t), type: reprise ? "reprise" : "creation", fiche, hotel: (hs && hs[0]) || null, reste, memo,
+    prepareParOscar: provFormulaire(t).prepare_par_oscar === true,
     propositionInitiale: reprise && !(fiche && fiche.proposition) ? provIdentiteReprise(provFormulaire(t)) : undefined } };
 }
 

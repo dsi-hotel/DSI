@@ -5691,7 +5691,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   const [msTab, setMsTab] = useState(() => {
     try {
       const q = new URLSearchParams(window.location.search);
-      if (q.get("admin_consent") || q.get("state") === "provisioning" || q.get("error_description")) return "tenants";
+      if (q.get("admin_consent") || q.get("state") === "provisioning" || q.get("state") === "blocage" || q.get("error_description")) return "tenants";
     } catch (e) {}
     return "alertes";
   });
@@ -5705,7 +5705,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
     try {
       const q = new URLSearchParams(window.location.search);
       const t = q.get("tenant");
-      if (t && /^true$/i.test(q.get("admin_consent") || "") && q.get("state") !== "provisioning") return { tenant_id: t, nom: "", hotel_id: "", retour: true };
+      if (t && /^true$/i.test(q.get("admin_consent") || "") && q.get("state") !== "provisioning" && q.get("state") !== "blocage") return { tenant_id: t, nom: "", hotel_id: "", retour: true };
     } catch (e) {}
     return { tenant_id: "", nom: "", hotel_id: "" };
   });

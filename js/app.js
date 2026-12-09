@@ -351,12 +351,14 @@ function App() {
     },
     {
       key: "modifmail", icon: "\uD83D\uDCE7", titre: "Modification Compte et Password",
-      desc: "Demande de modification d'un compte ou de son mot de passe : messagerie et/ou compte Windows.",
+      desc: "Mot de passe de la messagerie ou du compte Windows, ou simple changement du nom affiché de la session.",
       cat: "Problème Mot de Passe", prio: "Moyenne",
       champs: [
         { k: "nom", label: "Nom et prénom du collaborateur concerné", req: true },
         { k: "compte", label: "Compte / adresse mail concerné(e)", req: true },
-        { k: "actions", label: "Que souhaitez-vous modifier ?", type: "checkboxes", options: ["Mot de passe de la messagerie (mail)", "Mot de passe du compte Windows"], req: true },
+        { k: "actions", label: "Que souhaitez-vous modifier ?", type: "checkboxes", options: ["Mot de passe de la messagerie (mail)", "Mot de passe du compte Windows", "Nom affiché de la session (sans changer l'identifiant ni le mot de passe)"], req: true },
+        { k: "nouveauNomAffiche", label: "Nouveau nom affiché de la session (Prénom NOM)", showIfIncludes: { actions: "Nom affiché de la session (sans changer l'identifiant ni le mot de passe)" }, req: true },
+        { k: "posteSession", label: "Nom du ou des PC concernés (si compte local du PC)", showIfIncludes: { actions: "Nom affiché de la session (sans changer l'identifiant ni le mot de passe)" } },
         { k: "remarque", label: "Remarque / précision", type: "textarea" },
         { k: "validateurEmail", label: "Email du validateur (RH / direction)", type: "validation", req: true },
       ],
@@ -382,8 +384,14 @@ function App() {
   //  - showIf: "cle"            -> visible si la case "cle" est cochée (=== true)
   //  - showIfEquals: { cle: v } -> visible si la valeur de "cle" vaut v
   //  - showIfNotEquals: { cle: v } -> visible si la valeur de "cle" ne vaut PAS v
+  //  - showIfIncludes: { cle: v } -> visible si la liste de cases "cle" contient v
   const champVisible = (ch, values) => {
     if (ch.showIf && values[ch.showIf] !== true) return false;
+    if (ch.showIfIncludes) {
+      for (const cle in ch.showIfIncludes) {
+        if (!(Array.isArray(values[cle]) && values[cle].includes(ch.showIfIncludes[cle]))) return false;
+      }
+    }
     if (ch.showIfNotEquals) {
       for (const cle in ch.showIfNotEquals) {
         if (values[cle] === ch.showIfNotEquals[cle]) return false;

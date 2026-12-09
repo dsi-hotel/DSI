@@ -350,8 +350,8 @@ function App() {
       ],
     },
     {
-      key: "modifmail", icon: "\uD83D\uDCE7", titre: "Modification Password",
-      desc: "Demande de modification de mot de passe : messagerie et/ou compte Windows.",
+      key: "modifmail", icon: "\uD83D\uDCE7", titre: "Modification Compte et Password",
+      desc: "Demande de modification d'un compte ou de son mot de passe : messagerie et/ou compte Windows.",
       cat: "Problème Mot de Passe", prio: "Moyenne",
       champs: [
         { k: "nom", label: "Nom et prénom du collaborateur concerné", req: true },
@@ -7528,7 +7528,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
     let type = "Autre";
     if (s.includes("Arrivée collaborateur")) type = champ("Type de demande") === "Modification" ? "Modification" : "Création";
     else if (s.includes("Suppression de compte")) type = "Suppression";
-    else if (s.includes("Modification Password")) type = "Mot de passe";
+    else if (s.includes("Modification Password") || s.includes("Modification Compte et Password")) type = "Mot de passe";
     else if (t.category === "Création de compte") type = "Autre demande";
     return {
       type,

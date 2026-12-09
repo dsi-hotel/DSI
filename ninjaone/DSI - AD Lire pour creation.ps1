@@ -126,6 +126,10 @@ try {
       $loc = $mailC.Split('@')[0]
       if ($loc.Length -le 20) { $trouves += @(Get-ADUser -Filter "SamAccountName -eq '$(Q $loc)'" -Properties DisplayName, mail, proxyAddresses, memberOf, adminCount, 'mS-DS-ConsistencyGuid', lastLogonTimestamp) }
     }
+    $samC = "$($p.cible.sam)".Trim()
+    if ($samC -match '^[A-Za-z0-9][A-Za-z0-9._-]{0,19}$') {
+      $trouves += @(Get-ADUser -Filter "SamAccountName -eq '$(Q $samC)'" -Properties DisplayName, mail, proxyAddresses, memberOf, adminCount, 'mS-DS-ConsistencyGuid', lastLogonTimestamp)
+    }
     if ("$($p.cible.nom)".Trim()) {
       $f2 = "Surname -eq '$(Q "$($p.cible.nom)".Trim())'"
       if ("$($p.cible.prenom)".Trim()) { $f2 += " -and GivenName -eq '$(Q "$($p.cible.prenom)".Trim())'" }

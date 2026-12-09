@@ -688,6 +688,11 @@ const OUTIL_PROPOSITION = {
       confiance: { type: "string", enum: ["haute", "moyenne", "basse"] },
       postes_cibles: { type: "array", items: { type: "string" }, description: "Uniquement si le client a donné EXPLICITEMENT plusieurs noms de PC pour la même action (ex. « réinstaller Adobe sur MARRIOTT24, FRONT3… ») et que la procédure suivie l'autorise : les hostnames, pris dans pcs_cites_dans_le_ticket, sur lesquels lancer les scripts qui s'exécutent sur « le PC du client » (5 au plus). Sinon liste vide." },
       comptes_m365_a_lire: { type: "array", items: { type: "string" }, description: "Adresses mail Microsoft 365 de l'hôtel concernées par le problème (lues dans le texte OU dans les captures d'écran) dont l'état n'est PAS encore dans microsoft365.comptes. Elles seront lues (lecture seule) et tu seras rappelé avec leur état. 2 au plus. Vide si tout est déjà lu." },
+      reprise_poste: { type: ["object", "null"], description: "Uniquement avec la procédure « Reprise de session / changement d'utilisateur » : l'ancien et le nouveau collaborateur, tels qu'écrits dans le ticket (sinon null). Le Worker prépare alors la fiche de reprise du compte (lecture seule de l'AD), qu'un technicien valide.",
+        properties: {
+          ancien_nom_complet: { type: ["string", "null"] }, ancien_identifiant: { type: ["string", "null"], description: "Identifiant Windows de l'ancien collaborateur s'il est connu (ex. compte de session du PC cité, monique.msika)" }, ancien_mail: { type: ["string", "null"] },
+          nouveau_prenom: { type: ["string", "null"] }, nouveau_nom: { type: ["string", "null"] }, nouveau_poste: { type: ["string", "null"] }, nouveau_mail: { type: ["string", "null"] },
+        } },
       compte_ad: { type: ["string", "null"], description: "Uniquement si tu demandes un script dont demande_un_compte_ad = true : l'identifiant Windows du compte concerné (ex. prenom.nom, guestrelation), tel que donné dans le ticket. Jamais un compte administrateur. null si l'identifiant n'est pas clairement indiqué." },
       message_ecran: { type: ["string", "null"], description: "Uniquement si tu demandes un script dont affiche_un_message = true : le message (500 caractères max) à afficher sur l'écran de l'utilisateur. Texte entre **double astérisques** = gras." },
       assistant_ecran: {
@@ -1096,6 +1101,7 @@ async function analyser(env, dossier, options) {
     confiance: ["haute", "moyenne", "basse"].includes(p.confiance) ? p.confiance : "basse",
     assistant_ecran: assistantPropre(p.assistant_ecran, procOk),
     compte_ad: (() => { const c = String(p.compte_ad || "").trim().replace(/^.*\\/, "").replace(/@.*$/, ""); return RE_COMPTE_AD.test(c) && !RE_COMPTE_SENSIBLE.test(c) ? c : null; })(),
+    reprise_poste: (p.reprise_poste && typeof p.reprise_poste === "object") ? p.reprise_poste : null,
     message_ecran: p.message_ecran ? String(p.message_ecran).replace(/[\u0000-\u0008\u000B-\u001F]/g, "").trim().slice(0, 500) || null : null,
     postes_cibles: (() => {
       const cites = new Map(ninja.postes_cites.map(x => [x.hostname, x]));
@@ -1782,6 +1788,33 @@ async function traiterTicket(env, ticketId) {
     return fin({ etat: "sans_procedure", procedure_id: null }, { action: "aucune procédure Agent ne correspond" });
   }
 
+  // Reprise de poste demandée par mail : Oscar remplit la demande comme le formulaire « Arrivée collaborateur / Modification »
+  // et prépare la fiche de reprise (lecture seule de l'AD). Rien n'est modifié avant le « Oui » d'un technicien.
+  const rp = p.reprise_poste;
+  if (rp && /reprise de session/i.test(String(a.procOk.titre || "")) && mode !== "off" && mode !== "simulation") {
+    const net = v => String(v || "").trim().slice(0, 120);
+    const ancien = net(rp.ancien_nom_complet) || net(rp.ancien_identifiant);
+    const ancienMail = /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(net(rp.ancien_mail)) ? net(rp.ancien_mail).toLowerCase() : "";
+    const nouveau = [net(rp.nouveau_prenom), net(rp.nouveau_nom)].filter(Boolean).join(" ");
+    const f0 = (t.donnees_formulaire && typeof t.donnees_formulaire === "object") ? t.donnees_formulaire : {};
+    if (nouveau && net(rp.nouveau_nom) && (ancien || ancienMail) && !f0.template) {
+      const form = { template: "arrivee", typeDemande: "Modification", compteAModifier: ancien || ancienMail, ancienMail,
+        nom: nouveau, poste: net(rp.nouveau_poste), nouveauMail: /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(net(rp.nouveau_mail)) ? net(rp.nouveau_mail).toLowerCase() : "",
+        services: [], prepare_par_oscar: true, ancienIdentifiant: net(rp.ancien_identifiant) };
+      await sb(env, `tickets?id=eq.${t.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ donnees_formulaire: form }) });
+      t.donnees_formulaire = form;
+      if (estReprise(t)) {
+        const r = await provPreparer(env, t.id).catch(e => ({ ok: false, erreur: String((e && e.message) || e) }));
+        await journaliser(env, a, t, null, "auto", "proposee");
+        await ajouterNoteInterne(env, t, "Reprise de poste demandée par mail : Oscar a rempli la demande (ancien : " + (ancien || ancienMail) + " ; nouveau : " + nouveau + ") et prépare la fiche de reprise (" + (r.statut || r.erreur || "?") + "). Vérifiez la validation RH / direction avant de répondre Oui.");
+        let env1 = {};
+        if (p.reponse_client) env1 = await repondreAuClient(env, t, hotel, msgs, p.reponse_client).catch(() => ({}));
+        return fin({ etat: "provisioning", procedure_id: a.procOk.id, nb_reponses: nbReponses + (env1.messageId ? 1 : 0), messages_agent: agentIds.concat(env1.messageId ? [env1.messageId] : []) },
+          { action: "reprise de poste par mail : fiche " + (r.statut || r.erreur || "?") });
+      }
+    }
+  }
+
   // Scripts demandés : on les lance et on reviendra au prochain passage.
   // Chaque script part sur son appareil : son serveur réservé (ex. TLSJT-IFC et TLSJA-OPI) ou, sinon, le PC du client.
   const choisis = a.scripts.filter(s => p.scripts_demandes.includes(s.cle));
@@ -2102,7 +2135,9 @@ function provIdentiteReprise(f) {
   const ancienMail = String(f.ancienMail || "").trim().toLowerCase();
   const aLocal = ancienMail.includes("@") ? provLocal(ancienMail.split("@")[0]) : "";
   const a = provDecouperNom(f.compteAModifier, aLocal);
-  return { ...id, mode: "reprise", ancien: { mail: /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(ancienMail) ? ancienMail : "", prenom: a.prenom, nom: a.nom, libelle: String(f.compteAModifier || "").trim().slice(0, 120) } };
+  const samA = String(f.ancienIdentifiant || "").trim().replace(/^.*\\/, "").replace(/@.*$/, "");
+  return { ...id, mode: "reprise", ancien: { mail: /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(ancienMail) ? ancienMail : "", prenom: a.prenom, nom: a.nom, libelle: String(f.compteAModifier || "").trim().slice(0, 120),
+    sam: RE_SAM.test(samA) && !RE_COMPTE_SENSIBLE.test(samA) ? samA : "" } };
 }
 
 // Proposition de reprise d'après la lecture de l'AD : compte à reprendre, nouvel identifiant, groupes à ajouter

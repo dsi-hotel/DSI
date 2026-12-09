@@ -844,7 +844,7 @@ function App() {
   // État « Nouveau / Nouvelle réponse » tenu à jour en base par un trigger (script tickets_etat_messages.sql).
   // Évite de relire tous les messages à chaque chargement de la liste (incident du 02/12/2026).
   // Sans ce script, repli automatique sur TICKET_COLS et sur l'ancien calcul.
-  const TICKET_COLS_ETAT = TICKET_COLS + ",msg_admin_existe,msg_dernier_role,msg_dernier_at";
+  const TICKET_COLS_ETAT = TICKET_COLS + ",msg_admin_existe,msg_dernier_role,msg_dernier_at,form_tpl:donnees_formulaire->>template";
   const [replyText, setReplyText] = useState("");
   const [replyHtml, setReplyHtml] = useState(""); // contenu riche (HTML) de la réponse admin — images inline au curseur
   const [replyBusy, setReplyBusy] = useState(false);
@@ -2901,7 +2901,8 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   const [ficheAd, setFicheAd] = useState({});          // { ticketId: { loading, err, data: { concerne, fiche, hotel, reste, memo } } }
   const [adForm, setAdForm] = useState(null);           // saisie AD du ticket ouvert
   const [mailFaire, setMailFaire] = useState(true);
-  const estTicketArrivee = (t) => !!t && /Arrivée collaborateur/i.test(String(t.subject || ""));
+  // Demande du formulaire « Arrivée collaborateur », ou reprise de poste demandée par mail et remplie par Oscar
+  const estTicketArrivee = (t) => !!t && (/Arrivée collaborateur/i.test(String(t.subject || "")) || t.form_tpl === "arrivee" || !!(t.donnees_formulaire && t.donnees_formulaire.template === "arrivee"));
 
   const callProvisioning = async (route, payload) => {
     const { data: s } = await sb.auth.getSession();

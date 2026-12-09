@@ -5800,6 +5800,34 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
     try { const u = new URL(window.location.href); ["admin_consent", "tenant", "state"].forEach(k => u.searchParams.delete(k)); window.history.replaceState(null, "", u.pathname + u.search + u.hash); } catch (e) {}
   }, [isAdmin, msAjout.retour]);
 
+  // Retour du consentement de l'app « Bloquer expéditeur » : mémorisé sur le tenant ET reporté dans la complétude
+  // de chaque établissement du tenant (Tableau de bord → « Consentement « Bloquer expéditeur » renseigné »)
+  useEffect(() => {
+    if (!isAdmin) return;
+    let q; try { q = new URLSearchParams(window.location.search); } catch (e) { return; }
+    if (q.get("state") !== "blocage") return;
+    const ok = /^true$/i.test(q.get("admin_consent") || "");
+    const tid = q.get("tenant") || "";
+    (async () => {
+      if (ok && tid) {
+        try {
+          await sb.from("m365_tenants").update({ consent_blocage_le: new Date().toISOString() }).eq("tenant_id", tid);
+          const [tt, pp] = await Promise.all([sb.from("m365_tenants").select("hotel_id").eq("tenant_id", tid), sb.from("m365_tenant_hotels").select("hotel_id").eq("tenant_id", tid)]);
+          const ids = [...new Set([...(tt.data || []), ...(pp.data || [])].map(x => x.hotel_id).filter(Boolean))];
+          const qui = (session && session.user && session.user.email) || null;
+          for (const h of ids) await sb.from("hotel_completude").upsert({ hotel_id: h, blocage_consentement: true, maj_le: new Date().toISOString(), maj_par: qui }, { onConflict: "hotel_id" });
+        } catch (e) {}
+        loadM365(true);
+      }
+      setMsTab("tenants");
+      setPage("m365");
+      setMsMsg(ok
+        ? "✅ Consentement « Bloquer expéditeur » accordé pour le tenant " + tid + " (reporté dans le tableau de bord). Pensez à donner à l'app le rôle « Administrateur de la sécurité » dans ce tenant et à ajouter le tenant au Worker dsi-hotel-blocage."
+        : "❌ Consentement « Bloquer expéditeur » non accordé : " + (q.get("error_description") || q.get("error") || "annulé") + ".");
+      try { const u = new URL(window.location.href); ["admin_consent", "tenant", "state", "error", "error_description", "error_subcode", "admin_consent"].forEach(k => u.searchParams.delete(k)); window.history.replaceState(null, "", u.pathname + u.search + u.hash); } catch (e) {}
+    })();
+  }, [isAdmin]);
+
   // Retour du consentement de l'app « DSI Hotel Provisioning » (création de comptes)
   useEffect(() => {
     if (!isAdmin) return;

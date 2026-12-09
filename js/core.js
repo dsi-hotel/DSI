@@ -125,6 +125,8 @@ const NINJA_CONSOLE_URL = "https://dsihotel.rmmservice.eu";
 const HPE_SUPPORT_URL = "https://support.hpe.com/connect/s/?language=fr";
 // ID d'application (client) de l'app Entra multi-tenant « DSI Hotel Provisioning » — à renseigner après sa création.
 const M365_PROV_APP_ID = "81d69908-c061-4f97-aa17-5bb4a6028a37";
+// App Entra « Bloquer expéditeur » (Worker dsi-hotel-blocage, variable BLOCAGE_CLIENT_ID) : vide = bouton masqué
+const M365_BLOCAGE_APP_ID = "";
 
 // ====== SIGNATURE EMAIL DSI HOTEL ======
 const SIGN_LOGO_URL = "https://www.dsihotel.com/dsi-logo-gold.png";

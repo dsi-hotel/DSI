@@ -9527,8 +9527,9 @@ const nav = isAdmin
               ((diag.disques || []).length ? " · " + diag.disques.map(x => x.lecteur + " " + (x.libre_go == null ? "?" : x.libre_go) + " Go libres").join(", ") : "")),
 
             (() => {
-              const txt = [agTicket && agTicket.subject, agTicket && agTicket.message, p.procedure_titre, p.analyse_interne].filter(Boolean).join(" ");
-              if (!/mot\s*de\s*passe|password|\bmdp\b/i.test(txt)) return null;
+              // Uniquement si la DEMANDE porte sur un mot de passe (objet / message / procédure), pas si l'analyse en parle en passant
+              const txt = [agTicket && agTicket.subject, agTicket && agTicket.message, p.procedure_titre].filter(Boolean).join(" ");
+              if (!/mot\s*de\s*passe|password|\bmdp\b/i.test(txt) || /opera\s+login|schema/i.test(txt)) return null;
               const mdp = agMdp || "";
               return React.createElement('div', { style: { background: "#FFFBEB", border: "1px solid #F0D98A", borderRadius: 8, padding: "10px 12px", margin: "8px 0 10px" } },
                 React.createElement('div', { style: { fontSize: 11, fontWeight: 700, color: "#8A6D1F", textTransform: "uppercase", marginBottom: 6 } }, "🔑 Mot de passe proposé (si une réinitialisation est validée)"),

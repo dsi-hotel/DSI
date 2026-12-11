@@ -1168,7 +1168,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
             // Page demandée dans l'adresse (?page=…, ex. lien ouvert dans un nouvel onglet)
             const pu = !refDirect && PAGE_URL_INITIALE;
             if (pu && pu.id) setSelId(/^\d+$/.test(pu.id) ? Number(pu.id) : pu.id);
-            setPage(refDirect ? "tickets-admin" : (pu ? pu.page : (APPLI_INSTALLEE && data.role === "admin" ? "tickets-admin" : (APPLI_INSTALLEE && data.role === "supervisor" ? "tickets-client" : "accueil"))));
+            setPage(refDirect ? "tickets-admin" : (pu ? pu.page : (APPLI_INSTALLEE && data.role === "admin" ? "tickets-admin" : (APPLI_INSTALLEE && data.role === "supervisor" ? "tickets-client" : (data.role === "admin" && typeof window !== "undefined" && window.innerWidth <= 768 ? "veille" : "accueil")))));
           }
         }
       });
@@ -9262,7 +9262,7 @@ const nav = isAdmin
     "sauvegardes-client": "M5 3h11l3 3v15H5zM8 3v5h7V3M8 14h8v7H8z", "audit-securite": "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-5-5",
     "rapport-securite": "M3 4h18v12H3zM8 20h8M12 16v4", "rapport-intervention": "M15 4a5 5 0 0 0-5 6L3 17l4 4 7-7a5 5 0 0 0 6-5l-3 2-3-1-1-3z",
     _sup: "M4 14v-2a8 8 0 0 1 16 0v2M4 14h3v6H4zM17 14h3v6h-3z", _cli: "M4 21V4h11v17M15 9h5v12M8 8h3M8 12h3M8 16h3M2 21h20",
-    _sec: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z", _org: "M3 5h18v16H3zM3 10h18M8 3v4M16 3v4", _rap: "M3 6h6l2 2h10v11H3z",
+    _sec: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z", veille: "M4 5h13v14H6a2 2 0 0 1-2-2zM17 9h3v8a2 2 0 0 1-2 2M7 9h7M7 13h7M7 16h4", _org: "M3 5h18v16H3zM3 10h18M8 3v4M16 3v4", _rap: "M3 6h6l2 2h10v11H3z",
     _plus: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z"
   };
   const NAV_DESC = {
@@ -9372,10 +9372,10 @@ const nav = isAdmin
 
   // ---------- Mobile : onglets en bas + panneau « Plus » ----------
   const ongletsCandidats = isAdmin
-    ? [{ p: "accueil", label: "Accueil" }, { p: "tickets-admin", label: "Tickets" }, { grp: "sec", label: "Sécurité" }, { grp: "rap", label: "Rapports" }, { grp: "cli", label: "Clients" }, { grp: "sup", label: "Support" }]
+    ? [{ p: "veille", label: "Veille" }, { p: "tickets-admin", label: "Tickets" }, { grp: "sec", label: "Sécurité" }, { grp: "rap", label: "Rapports" }, { grp: "cli", label: "Clients" }, { grp: "sup", label: "Support" }]
     : [{ p: "accueil", label: "Accueil" }, { p: "contact", label: "Demande" }, { p: "tickets-client", label: "Suivi" }, { p: "knowledge", label: "Procédures" }, { p: "mon-installation", label: "Infra" }];
   const onglets = ongletsCandidats.map(o => {
-    if (o.p) { const it = nav.find(i => i.p === o.p); return it ? { key: o.p, label: o.label, svg: o.p, emoji: it.icon, cible: o.p, actif: page === o.p } : null; }
+    if (o.p) { const it = nav.find(i => i.p === o.p); return it ? { key: o.p, label: o.label, svg: o.p, emoji: it.icon, cible: o.p, actif: page === o.p || (o.p === "veille" && (page === "sophos" || page === "m365")) } : null; }
     const g = nav.filter(i => i.grp === o.grp);
     if (!g.length) return null;
     return { key: "g-" + o.grp, label: o.label, svg: "_" + o.grp, emoji: (NAV_GROUPS[o.grp] || {}).icon, cible: g[0].p, actif: g.some(i => i.p === page) };
@@ -9383,8 +9383,9 @@ const nav = isAdmin
   const dansOnglets = onglets.some(o => o.actif);
   const sectionsPlus = [
     ...navGroupes.map(g => ({ id: g.id, label: g.cfg.label, items: g.items })),
-    ...(navSimples.some(i => i.p === "veille") ? [{ id: "veille", label: "Veille et sécurité", items: navSimples.filter(i => i.p === "veille") }] : []),
-    ...(navSimples.filter(i => i.p !== "accueil" && i.p !== "veille").length ? [{ id: "autres", label: "Mon compte", items: navSimples.filter(i => i.p !== "accueil" && i.p !== "veille") }] : [])
+    ...(isAdmin && navSimples.some(i => i.p === "accueil" || i.p === "completude") ? [{ id: "tdb", label: "Tableau de bord", items: navSimples.filter(i => i.p === "accueil" || i.p === "completude") }] : []),
+    ...(!isAdmin && navSimples.some(i => i.p === "veille") ? [{ id: "veille", label: "Veille et sécurité", items: navSimples.filter(i => i.p === "veille") }] : []),
+    ...(navSimples.filter(i => i.p !== "accueil" && i.p !== "veille" && !(isAdmin && i.p === "completude")).length ? [{ id: "autres", label: "Mon compte", items: navSimples.filter(i => i.p !== "accueil" && i.p !== "veille" && !(isAdmin && i.p === "completude")) }] : [])
   ];
   const btnCompte = { display: "flex", alignItems: "center", gap: 8, padding: "0 14px", height: 44, background: "#F4F5FA", border: "none", borderRadius: 12, fontSize: 13, fontWeight: 600, color: "#1F2340", cursor: "pointer" };
   const mobileNav = isMobile && React.createElement(React.Fragment, null,
@@ -9770,7 +9771,7 @@ const nav = isAdmin
         page === "proc-detail"
           ? React.createElement('button', { onClick: () => go(isAdmin ? "proc-admin" : "knowledge"), "aria-label": "Retour", style: { width: 40, height: 40, marginLeft: -6, flexShrink: 0, background: "none", border: "none", borderRadius: 20, color: "white", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", padding: 0 } },
               React.createElement('svg', { width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2.2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" }, React.createElement('path', { d: "M15 5l-7 7 7 7" })))
-          : navLien("accueil", { "aria-label": "Accueil", style: { background: "none", border: "none", padding: 0, cursor: "pointer", display: "flex", flexShrink: 0 } },
+          : navLien(isAdmin ? "veille" : "accueil", { "aria-label": "Accueil", style: { background: "none", border: "none", padding: 0, cursor: "pointer", display: "flex", flexShrink: 0 } },
               React.createElement('img', { src: "https://www.dsihotel.com/dsi-logo-gold.png", alt: "DSI Hotel", style: { height: 24, maxWidth: 96, objectFit: "contain", display: "block" } })),
         React.createElement('h1', { style: { flex: 1, minWidth: 0, margin: 0, fontSize: 16, fontWeight: 600, color: "white", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, pageTitle),
         React.createElement('span', { style: { fontSize: 9, fontWeight: 700, letterSpacing: "1px", textTransform: "uppercase", color: G, background: G + "14", border: "1px solid " + G + "33", borderRadius: 20, padding: "3px 8px", whiteSpace: "nowrap", flexShrink: 0 } }, isAdmin ? "Admin" : (APERCU_CLIENT ? "Aperçu" : "Client"))

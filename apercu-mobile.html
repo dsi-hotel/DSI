@@ -56,6 +56,12 @@
   .leaflet-tooltip.htip::before{border-top-color:#1a1a3e}
   .marker-cluster-small,.marker-cluster-medium,.marker-cluster-large{background:rgba(229,72,77,.25)}
   .marker-cluster-small div,.marker-cluster-medium div,.marker-cluster-large div{background:#E5484D;color:#fff;font-weight:700}
+  /* Bouton « Remarque » : clignote en rouge quand le ticket a une remarque interne */
+  @keyframes dsiNoteBlink{0%,100%{background:#E53E3E;color:#fff;border-color:#C53030}50%{background:#FFF5F5;color:#C53030;border-color:#FC8181}}
+  .dsi-note-on{animation:dsiNoteBlink 1.1s ease-in-out infinite;font-weight:700!important}
+  @media (prefers-reduced-motion: reduce){.dsi-note-on{animation:none;background:#E53E3E!important;color:#fff!important;border-color:#C53030!important}}
+  /* Onglets sur téléphone : une seule ligne qui défile à l'horizontale (plus de retour à la ligne) */
+  @media (max-width: 768px){.dsi-onglets{flex-wrap:nowrap!important;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}.dsi-onglets::-webkit-scrollbar{display:none}.dsi-onglets>button{flex-shrink:0}}
   @keyframes dsiPulseRouge{0%,100%{box-shadow:0 0 0 0 rgba(229,62,62,.6)}50%{box-shadow:0 0 0 7px rgba(229,62,62,0)}}
   /* ====== MENU : barre horizontale + méga-menu (ordinateur), onglets en bas (mobile) ====== */
   .dsi-top{height:42px;padding:0 13px;border:0;border-radius:10px;background:transparent;font:inherit;font-size:13.5px;font-weight:500;color:rgba(255,255,255,.78);display:flex;align-items:center;gap:6px;cursor:pointer;position:relative;white-space:nowrap;flex-shrink:0;transition:background .15s,color .15s}
@@ -119,7 +125,7 @@
 <div style="position:fixed;top:0;left:50%;transform:translateX(-50%);z-index:99;background:#C9A84C;color:#1a1a3e;font:700 10px system-ui,sans-serif;letter-spacing:.06em;padding:2px 10px;border-radius:0 0 8px 8px;pointer-events:none">APERÇU MOBILE</div>
 <script>
 // Version des fichiers JS : À CHANGER À CHAQUE DÉPLOIEMENT (évite qu'un navigateur garde un ancien fichier en cache)
-window.DSI_VERSION = "2026-12-08-ticket-mobile-appli";
+window.DSI_VERSION = "2026-12-11-mobile-sync";
 // Ordre de chargement : core.js d'abord, puis les pages, app.js en dernier (async=false garde l'ordre)
 [
   "js/core.js",
@@ -150,6 +156,7 @@ window.DSI_VERSION = "2026-12-08-ticket-mobile-appli";
   "js/pages/checklist.js",
   "js/pages/inventaire.js",
   "js/pages/sophos.js",
+  "js/pages/veille.js",
   "js/pages/m365.js",
   "js/pages/rapport-tickets.js",
   "js/pages/rapport-tickets-superviseur.js",

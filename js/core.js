@@ -9,7 +9,7 @@ const ongletBouton = (k, l, actif, onClick, petit, extra) => React.createElement
   style: Object.assign({ border: 0, background: "none", fontSize: petit ? 13 : 14, fontWeight: 600, color: actif ? "#1a1a3e" : "#6B7090", padding: petit ? "8px 12px" : "10px 14px", cursor: "pointer", borderBottom: "3px solid " + (actif ? G : "transparent"), marginBottom: -1, display: "flex", alignItems: "center", gap: 7, fontFamily: "inherit", whiteSpace: "nowrap" }, extra || {}) }, l);
 const ongletsBarre = (items, actif, onChange, opts) => {
   const o = opts || {};
-  return React.createElement('div', { style: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginBottom: o.mb != null ? o.mb : 14, borderBottom: "1px solid #E2E4EE" } },
+  return React.createElement('div', { className: "dsi-onglets", style: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginBottom: o.mb != null ? o.mb : 14, borderBottom: "1px solid #E2E4EE" } },
     o.avant || null,
     items.filter(Boolean).map(([k, l, b]) => ongletBouton(k, b ? [l, React.createElement('span', { key: "b" }, b)] : l, actif === k, () => onChange(k), o.petit)),
     o.droite ? React.createElement('div', { style: { marginLeft: "auto", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", paddingBottom: 6 } }, o.droite) : null);

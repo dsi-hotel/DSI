@@ -160,11 +160,12 @@ function Page_tickets_admin(ctx) {
               )
             );
           })(),
-          // Filtres + recherche + actions
+          // Filtres (onglets, même style que le reste du portail)
+          !isMobile && ongletsBarre(filtres, ticketFilter, setTicketFilter, { mb: 0 }),
+          // Recherche + actions
           React.createElement('div', { style: { display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" } },
-            isMobile && React.createElement('div', { style: { display: "flex", gap: 6, overflowX: "auto", whiteSpace: "nowrap", width: "calc(100% + 32px)", margin: "0 -16px", padding: "0 16px", scrollbarWidth: "none" } },
-              filtres.map(([v, lbl]) => React.createElement('button', { key: v, onClick: () => setTicketFilter(v), style: { flexShrink: 0, height: 36, padding: "0 14px", border: "1px solid " + (ticketFilter === v ? G : "#DDE0EA"), background: ticketFilter === v ? "#F7F1DE" : "white", color: ticketFilter === v ? "#6E5815" : "#1A1A3E", borderRadius: 18, fontSize: 13.5, cursor: "pointer", fontWeight: 600, fontFamily: "inherit" } }, lbl))),
-            !isMobile && filtres.map(([v, lbl]) => React.createElement('button', { key: v, onClick: () => setTicketFilter(v), style: { padding: "6px 14px", border: "1px solid " + (ticketFilter === v ? G : "#DDE0EA"), background: ticketFilter === v ? "#F7F1DE" : "white", color: ticketFilter === v ? "#6E5815" : "#444", borderRadius: 18, fontSize: 12.5, cursor: "pointer", fontWeight: ticketFilter === v ? 600 : 400, fontFamily: "inherit" } }, lbl)),
+            isMobile && React.createElement('div', { style: { display: "flex", gap: 2, overflowX: "auto", whiteSpace: "nowrap", width: "calc(100% + 32px)", margin: "0 -16px", padding: "0 16px", scrollbarWidth: "none", borderBottom: "1px solid #E2E4EE" } },
+              filtres.map(([v, lbl]) => ongletBouton(v, lbl, ticketFilter === v, () => setTicketFilter(v), false, { flexShrink: 0 }))),
           React.createElement('div', { style: { flex: isMobile ? "1 1 0" : "1 1 260px", position: "relative", minWidth: isMobile ? 0 : 200 } },
             React.createElement('span', { style: { position: "absolute", left: 11, top: "50%", transform: "translateY(-50%)", fontSize: 13, color: "#AAA", pointerEvents: "none" } }, "🔍"),
             React.createElement('input', {

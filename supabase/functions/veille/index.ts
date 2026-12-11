@@ -3,7 +3,8 @@
 //  Supabase Edge Function « veille » — DSI Hotel
 //  Collecte la veille sécurité pour la page « Veille et sécurité » du portail :
 //   - CERT-FR (alertes + avis), catalogue CISA KEV (failles activement exploitées),
-//   - IT-Connect, BleepingComputer, The Hacker News, ZATAZ.
+//   - IT-Connect, BleepingComputer, The Hacker News, ZATAZ, SecurityWeek, The Record, Dark Reading,
+//   - actualité informatique : Le Monde Informatique, LeMagIT, ZDNet, 01net, Numerama, Clubic (rubrique « actu »).
 //  Chaque article est classé (failles / maj / hotel / plateformes), relié aux logiciels suivis
 //  (table veille_logiciels), ses CVE sont extraites, et il est marqué urgent si besoin.
 //  Résultat dans la table veille_articles (upsert par URL, l'état « traité » est conservé).
@@ -29,6 +30,17 @@ const SOURCES = [
   { nom: "BleepingComputer", type: "news", url: "https://www.bleepingcomputer.com/feed/" },
   { nom: "The Hacker News", type: "news", url: "https://feeds.feedburner.com/TheHackersNews" },
   { nom: "ZATAZ", type: "news", url: "https://www.zataz.com/feed/" },
+  { nom: "SecurityWeek", type: "news", url: "https://www.securityweek.com/feed/" },
+  { nom: "The Record", type: "news", url: "https://therecord.media/feed" },
+  { nom: "Dark Reading", type: "news", url: "https://www.darkreading.com/rss.xml" },
+  { nom: "CERT-FR", type: "certfr-actu", url: "https://www.cert.ssi.gouv.fr/actualite/feed/" },
+  // Actualité informatique générale (déc. 2026) : gardée si elle parle de nos logiciels, ou d'un piratage hôtellerie / plateformes
+  { nom: "Le Monde Informatique", type: "it", url: "https://www.lemondeinformatique.fr/flux-rss/thematique/toutes-les-actualites/rss.xml" },
+  { nom: "LeMagIT", type: "it", url: "https://www.lemagit.fr/rss/ContentSyndication.xml" },
+  { nom: "ZDNet France", type: "it", url: "https://www.zdnet.fr/feeds/rss/actualites/" },
+  { nom: "01net", type: "it", url: "https://www.01net.com/actualites/feed/" },
+  { nom: "Numerama", type: "it", url: "https://www.numerama.com/feed/" },
+  { nom: "Clubic", type: "it", url: "https://www.clubic.com/feed/news.rss" },
 ];
 const KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json";
 
@@ -105,6 +117,7 @@ function classer(a, logs, kevSet) {
   const estCert = a.type && a.type.startsWith("certfr");
   if (estCert || a.type === "kev" || /vuln|faille|flaw|\brce\b|remote code execution|exécution de code|cve-\d|zero[- ]?day|0[- ]?day|exploit/i.test(tout)) cats.add("failles");
   if (RE_MAJ.test(tout)) cats.add("maj");
+  if (a.type === "it" || a.type === "certfr-actu") cats.add("actu");
   if (RE_HOTEL.test(tout) && RE_SECU.test(tout)) cats.add("hotel");
   if (RE_PLATEF.test(tout) && RE_SECU.test(tout)) cats.add("plateformes");
   const exploitee = a.type === "kev" || RE_EXPLOIT.test(tout) || cves.some(c => kevSet.has(c));
@@ -123,7 +136,8 @@ function classer(a, logs, kevSet) {
 
 // Garde-t-on l'article ?
 function garder(a, c) {
-  if (a.type === "certfr-alerte") return true;                       // peu nombreuses : toutes
+  if (a.type === "certfr-alerte" || a.type === "certfr-actu") return true;   // peu nombreuses : toutes
+  if (a.type === "it") return c.logiciels.length > 0 || ((c.cats.includes("hotel") || c.cats.includes("plateformes")) && RE_SECU.test(a.titre + " " + (a.resume || "")));
   if (a.type === "certfr-avis" || a.type === "kev") return c.logiciels.length > 0;   // seulement nos logiciels
   const tout = a.titre + " " + (a.resume || "");
   if (!RE_SECU.test(tout)) return false;
@@ -159,11 +173,13 @@ async function collecter() {
     rapport.sources["CISA KEV"] = n + " récentes / " + vulns.length;
   } catch (e) { rapport.sources["CISA KEV"] = "erreur : " + e.message; }
 
-  for (const s of SOURCES) {
+  const flux = await Promise.all(SOURCES.map(s => telecharger(s.url).then(x => ({ ok: x }), e => ({ err: e }))));
+  for (const [i, s] of SOURCES.entries()) {
     try {
-      const items = lireRss(await telecharger(s.url)).filter(i => i.date.getTime() >= limite);
+      if (flux[i].err) throw flux[i].err;
+      const items = lireRss(flux[i].ok).filter(i => i.date.getTime() >= limite);
       items.forEach(i => bruts.push({ ...i, type: s.type, source: s.nom }));
-      rapport.sources[s.nom + (s.type === "certfr-avis" ? " (avis)" : s.type === "certfr-alerte" ? " (alertes)" : "")] = items.length + " récents";
+      rapport.sources[s.nom + (s.type === "certfr-avis" ? " (avis)" : s.type === "certfr-alerte" ? " (alertes)" : s.type === "certfr-actu" ? " (actualités)" : "")] = items.length + " récents";
     } catch (e) { rapport.sources[s.nom + (s.type.startsWith("certfr") ? " (" + s.type.slice(7) + ")" : "")] = "erreur : " + e.message; }
   }
 

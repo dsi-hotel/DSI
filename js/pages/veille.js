@@ -3,6 +3,7 @@
 // The Hacker News, ZATAZ), relié à l'inventaire NinjaOne (table machines) pour savoir ce qu'il faut mettre à jour.
 // Les pages « Sécurité Anti Virus » (sophos) et « Sécurité Microsoft » (m365) sont regroupées ici en onglets
 // (barre veilleOnglets() affichée par app.js au-dessus des trois pages).
+// Sources : voir SOURCES dans supabase/functions/veille/index.ts (sécurité + actualité informatique générale, rubrique « actu »).
 // Données : supabase/veille.sql (veille_articles, veille_logiciels, veille_installations),
 // collecte : fonction Edge « veille » (supabase/functions/veille), appelée par la page quand les données ont plus d'une heure.
 // Installation des mises à jour : route /patch/apply du Worker dsi-hotel-agent (NinjaOne).
@@ -37,7 +38,7 @@ function veilleOnglets(ctx) {
       " · " + msOuv + " alerte" + (msOuv > 1 ? "s" : "") + " Microsoft · " + msErr + " tenant" + (msErr > 1 ? "s" : "") + " en erreur"));
 }
 
-const VEI_CATS = [["all", "À la une"], ["failles", "🔴 Failles"], ["maj", "⬆️ Mises à jour"], ["hotel", "🏨 Piratages hôtellerie"], ["plateformes", "🛎️ Booking, Airbnb, Tripadvisor…"], ["traites", "✔️ Traités"]];
+const VEI_CATS = [["all", "À la une"], ["failles", "🔴 Failles"], ["maj", "⬆️ Mises à jour"], ["hotel", "🏨 Piratages hôtellerie"], ["plateformes", "🛎️ Booking, Airbnb, Tripadvisor…"], ["actu", "💻 Actu informatique"], ["traites", "✔️ Traités"]];
 const VEI_URG = { "EXPLOITÉE": "#C53030", "SANS CORRECTIF": "#C53030", "ZERO-DAY": "#6B46C1", "CRITIQUE": "#B7791F" };
 const VEI_COVER = { failles: "linear-gradient(135deg,#0F0F24,#2B3A6B)", maj: "linear-gradient(135deg,#0F0F24,#A8872E)", hotel: "linear-gradient(135deg,#2a0b0b,#C53030)", plateformes: "linear-gradient(135deg,#2a0b0b,#C53030)", urgent: "linear-gradient(135deg,#2a0b0b,#C53030)", zd: "linear-gradient(135deg,#1c1030,#6B46C1)" };
 const VEI_OPS = [["Orange", "orange", "#FF7900", "orange"], ["SFR", "SFR", "#E2001A", "sfr"], ["Free", "free", "#111", "free"], ["Bouygues", "bouy", "#009DCC", "bouygues-telecom"]];
@@ -115,7 +116,7 @@ function VeilleSecurite({ hotels, isMobile, profile, adminFromName, setVeilleNbU
   const nCat = (k) => k === "all" ? articles.filter(visible).length : k === "traites" ? articles.filter(a => !visible(a)).length : articles.filter(a => visible(a) && (a.cats || []).includes(k)).length;
   const vueUne = cat === "all" && !soft;
   const une = vueUne ? (urgents[0] || null) : null;
-  const cartes = vueUne ? liste.filter(a => a !== une && (a.urgent || (a.logiciels || []).length)).slice(0, 6) : liste.slice(0, 40);
+  const cartes = vueUne ? liste.filter(a => a !== une && (a.urgent || ((a.logiciels || []).length && (a.cats || []).some(c => c !== "actu")))).slice(0, 6) : liste.slice(0, 40);
   const bref = vueUne ? liste.filter(a => a !== une && !cartes.includes(a)) : [];
   const etatLog = (cle) => {
     const as = articles.filter(a => visible(a) && (a.logiciels || []).includes(cle) && (Date.now() - new Date(a.publie_le).getTime()) < 30 * 86400000);
@@ -274,7 +275,7 @@ function VeilleSecurite({ hotels, isMobile, profile, adminFromName, setVeilleNbU
         e('input', { value: nouveauLog, onChange: ev => setNouveauLog(ev.target.value), onKeyDown: ev => { if (ev.key === "Enter") ajouterLogiciel(); }, placeholder: "Ajouter un logiciel…", style: { flex: 1, minWidth: 0, padding: "6px 9px", border: "1px solid #DDE0EA", borderRadius: 7, fontSize: 12, fontFamily: "inherit" } }),
         btn("+ Ajouter", ajouterLogiciel))),
     e('div', { style: { ...carte, padding: "14px 16px" } }, sect("Sources"),
-      e('div', { style: { fontSize: 12, color: "#777", lineHeight: 1.6 } }, "CERT-FR (alertes et avis) · CISA (failles activement exploitées) · IT-Connect · BleepingComputer · The Hacker News · ZATAZ. Actualisation automatique à l'ouverture si les données ont plus d'une heure.")));
+      e('div', { style: { fontSize: 12, color: "#777", lineHeight: 1.6 } }, "Sécurité : CERT-FR (alertes, avis, actualités) · CISA (failles activement exploitées) · IT-Connect · BleepingComputer · The Hacker News · SecurityWeek · The Record · Dark Reading · ZATAZ. Informatique : Le Monde Informatique · LeMagIT · ZDNet · 01net · Numerama · Clubic (articles sur nos logiciels). Actualisation automatique à l'ouverture si les données ont plus d'une heure.")));
 
   // ---------- Page ----------
   const nbPirat = articles.filter(a => visible(a) && (a.cats || []).some(c => c === "hotel" || c === "plateformes")).length;

@@ -3,6 +3,17 @@
 const { useState, useEffect, useRef } = React;
 
 const G = "#C9A84C", G2 = "#A8872E", SB = "#0F0F24";
+// ====== ONGLETS : style unique pour tout le portail (même rendu que Veille / Antivirus / Microsoft 365) ======
+// items : [[clé, libellé, pastille facultative], ...] ; opts : { avant, droite, mb, petit }
+const ongletBouton = (k, l, actif, onClick, petit, extra) => React.createElement('button', { key: k, type: "button", onClick, "aria-pressed": actif,
+  style: Object.assign({ border: 0, background: "none", fontSize: petit ? 13 : 14, fontWeight: 600, color: actif ? "#1a1a3e" : "#6B7090", padding: petit ? "8px 12px" : "10px 14px", cursor: "pointer", borderBottom: "3px solid " + (actif ? G : "transparent"), marginBottom: -1, display: "flex", alignItems: "center", gap: 7, fontFamily: "inherit", whiteSpace: "nowrap" }, extra || {}) }, l);
+const ongletsBarre = (items, actif, onChange, opts) => {
+  const o = opts || {};
+  return React.createElement('div', { style: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginBottom: o.mb != null ? o.mb : 14, borderBottom: "1px solid #E2E4EE" } },
+    o.avant || null,
+    items.filter(Boolean).map(([k, l, b]) => ongletBouton(k, b ? [l, React.createElement('span', { key: "b" }, b)] : l, actif === k, () => onChange(k), o.petit)),
+    o.droite ? React.createElement('div', { style: { marginLeft: "auto", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", paddingBottom: 6 } }, o.droite) : null);
+};
 // ====== ANTIVIRUS (inventaire serveurs) : liste fermée + logo ======
 // logo : URL d'un fichier officiel de l'éditeur (PNG/SVG, fond transparent), à héberger dans Supabase Storage.
 // Laisser "" tant qu'aucun fichier n'est fourni : une pastille neutre avec les initiales s'affiche à la place.

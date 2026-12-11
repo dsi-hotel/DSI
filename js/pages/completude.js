@@ -201,13 +201,13 @@ function CompletudeTableau({ hotels, isMobile, setPage, adminFromName, ouvrir })
   const carte = (enfants, style) => e('div', { style: { background: "white", border: "1px solid #E1E4EA", borderRadius: 12, padding: "16px 18px", ...(style || {}) } }, enfants);
   const pastille = (v, style) => { const b = cplBande(v); return e('span', { style: { display: "inline-block", minWidth: 44, textAlign: "center", padding: "3px 8px", borderRadius: 999, fontSize: 12.5, fontWeight: 700, background: b.bg, color: b.fg, ...(style || {}) } }, v == null ? "—" : v + " %"); };
   // Onglet souligné (même style que les tableaux de bord Claude : texte, trait sous l'onglet actif)
-  const onglet = (lbl, on, onClick, petit) => e('button', { onClick, "aria-pressed": on, style: { background: "none", border: "none", borderBottom: "3px solid " + (on ? "#14171F" : "transparent"), padding: petit ? "8px 2px 9px" : "10px 2px 11px", marginBottom: -1, fontSize: petit ? 13.5 : 15, fontWeight: on ? 700 : 500, color: on ? "#14171F" : "#5A6172", cursor: "pointer", whiteSpace: "nowrap" } }, lbl);
+  const onglet = (lbl, on, onClick, petit) => ongletBouton(undefined, lbl, on, onClick, petit);
   const bouton = (lbl, on, onClick, extra) => e('button', { onClick, style: { padding: "8px 14px", borderRadius: 999, border: "1px solid " + (on ? "#14171F" : "#C9CED8"), background: on ? "#14171F" : "white", color: on ? "white" : "#14171F", fontSize: 13, fontWeight: 600, cursor: "pointer", ...(extra || {}) } }, lbl);
-  const bascule = () => e('div', { role: "group", "aria-label": "Score affiché", style: { display: "inline-flex", padding: 3, gap: 3, background: "#E6E9EF", borderRadius: 9 } },
-    [["comp", "Complétude des infos"], ["conf", "Conformité"]].map(([k, l]) => e('button', { key: k, onClick: () => { setMode(k); setDom("all"); }, style: { padding: "8px 14px", border: "none", borderRadius: 7, fontSize: 13, fontWeight: 600, cursor: "pointer", background: mode === k ? "white" : "transparent", color: mode === k ? "#14171F" : "#4A5060", boxShadow: mode === k ? "0 1px 2px rgba(20,23,31,.15)" : "none" } }, l)));
+  const bascule = () => e('div', { role: "group", "aria-label": "Score affiché", style: { display: "inline-flex", gap: 4, borderBottom: "1px solid #E2E4EE" } },
+    [["comp", "Complétude des infos"], ["conf", "Conformité"]].map(([k, l]) => ongletBouton(k, l, mode === k, () => { setMode(k); setDom("all"); }, true)));
   const ouvrirFiche = (id) => { setHotelId(id); setVue("fiche"); window.scrollTo && window.scrollTo(0, 0); };
 
-  const onglets = e('div', { style: { display: "flex", gap: isMobile ? 18 : 32, flexWrap: "wrap", alignItems: "flex-end", marginBottom: 18, borderBottom: "1px solid #E1E4EA" } },
+  const onglets = e('div', { style: { display: "flex", gap: 6, flexWrap: "wrap", alignItems: "flex-end", marginBottom: 18, borderBottom: "1px solid #E1E4EA" } },
     onglet("Classement", vue === "classement", () => setVue("classement")),
     onglet("Fiche hôtel", vue === "fiche", () => { if (!hotelId && calc && calc.liste.length) setHotelId([...calc.liste].sort((a, b) => (b.comp || 0) - (a.comp || 0))[0].id); setVue("fiche"); }),
     onglet("Barème", vue === "bareme", () => setVue("bareme")),
@@ -286,7 +286,7 @@ function CompletudeTableau({ hotels, isMobile, setPage, adminFromName, ouvrir })
         voirClassement ? "▾" : "▸", "Classement détaillé des " + tri.length + " hôtels",
         e('span', { style: { fontWeight: 400, fontSize: 12.5, color: "#5A6172" } }, voirClassement ? "— cliquer pour replier" : "— scores par domaine, évolution sur 7 jours, filtre SOC")),
       voirClassement && e('div', null,
-      e('div', { style: { display: "flex", gap: isMobile ? 14 : 24, flexWrap: "wrap", marginBottom: 14, alignItems: "flex-end", borderBottom: "1px solid #E1E4EA" } },
+      e('div', { style: { display: "flex", gap: 4, flexWrap: "wrap", marginBottom: 14, alignItems: "flex-end", borderBottom: "1px solid #E1E4EA" } },
         e('span', { style: { fontSize: 12.5, color: "#5A6172", paddingBottom: 11 } }, "Classer selon :"),
         onglet(mode === "comp" ? "Score global" : "Conformité globale", dom === "all", () => setDom("all"), true),
         domaines.map(([k, l]) => e('span', { key: k, style: { display: "inline-flex" } }, onglet(l, dom === k, () => setDom(k), true))),

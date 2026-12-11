@@ -162,10 +162,9 @@ function Page_backups(ctx) {
         React.createElement('button', { onClick: loadBackups, disabled: bkLoading, style: { padding: "8px 15px", background: G, border: "none", color: "#111", borderRadius: 7, fontSize: 12, fontWeight: 600, cursor: "pointer", opacity: bkLoading ? 0.6 : 1 } }, bkLoading ? "Actualisation..." : "🔄 Actualiser"),
         React.createElement('button', { onClick: () => lancerAlertesBackup("run", 24), title: "Crée directement un ticket pour chaque sauvegarde en défaut depuis plus de 24 h (sans doublon)", style: { padding: "8px 15px", background: "#FDECEC", border: "1px solid #F5B5B5", color: "#C53030", borderRadius: 7, fontSize: 12, fontWeight: 600, cursor: "pointer" } }, "🚨 Alertes + de 24 h"),
         bkFetchedAt && React.createElement('span', { style: { fontSize: 11, color: "#999" } }, "Dernière lecture : " + fmtDateHeureFr2(bkFetchedAt)),
-        React.createElement('div', { style: { display: "flex", gap: 0, border: "1px solid #DDE3EE", borderRadius: 8, overflow: "hidden", marginLeft: isMobile ? 0 : "auto" } },
-          [["tout", "Tout"], ["checkcentral", "CheckCentral"], ["veeam", "Veeam direct"], ["comparaison", "⇄ Comparaison"]].map(([v, l]) =>
-            React.createElement('button', { key: v, onClick: () => choisirBkVue(v), style: { padding: "7px 13px", fontSize: 12, fontWeight: 600, border: "none", borderRight: v !== "comparaison" ? "1px solid #DDE3EE" : "none", cursor: "pointer", background: bkVue === v ? "#0F0F24" : "white", color: bkVue === v ? "white" : "#445" } }, l)))
+        null
       ),
+      ongletsBarre([["tout", "Tout"], ["checkcentral", "CheckCentral"], ["veeam", "Veeam direct"], ["comparaison", "⇄ Comparaison"]], bkVue, choisirBkVue),
       // Fenêtre de test / lancement des alertes sauvegardes
       bkAlerte && React.createElement('div', { onClick: e => { if (e.target === e.currentTarget && !bkAlerte.loading) setBkAlerte(null); }, style: { position: "fixed", inset: 0, background: "rgba(15,15,36,.55)", zIndex: 90, display: "flex", alignItems: "flex-start", justifyContent: "center", padding: isMobile ? 12 : "40px 20px", overflowY: "auto" } },
         React.createElement('div', { style: { background: "white", borderRadius: 12, width: "100%", maxWidth: 760, padding: isMobile ? 16 : 22, boxShadow: "0 12px 40px rgba(0,0,0,.25)", marginBottom: 30 } },

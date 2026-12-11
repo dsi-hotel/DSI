@@ -131,8 +131,8 @@ function Page_licences_m365(ctx) {
 
         // Comptes
         carte("👤 Comptes",
+          ongletsBarre([["licencies", "Avec licence"], ["revoir", "À revoir" + (t.aRevoir ? " (" + t.aRevoir + ")" : "")], ["tous", "Tous les comptes"]], lmVue, setLmVue, { petit: true, mb: 10 }),
           React.createElement('div', { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 10 } },
-            [["licencies", "Avec licence"], ["revoir", "À revoir" + (t.aRevoir ? " (" + t.aRevoir + ")" : "")], ["tous", "Tous les comptes"]].map(([k, l]) => React.createElement('button', { key: k, onClick: () => setLmVue(k), style: { padding: "6px 13px", border: "1px solid " + (lmVue === k ? G : "#DDD"), background: lmVue === k ? G + "18" : "white", color: lmVue === k ? G2 : "#555", borderRadius: 20, fontSize: 12, cursor: "pointer", fontWeight: lmVue === k ? 600 : 400 } }, l)),
             React.createElement('input', { value: lmRecherche, onChange: e => setLmRecherche(e.target.value), placeholder: "Rechercher un nom, une adresse, une licence…", style: { flex: "1 1 220px", padding: "7px 10px", border: "1px solid #DDD", borderRadius: 7, fontSize: 12.5, fontFamily: "inherit" } }),
             React.createElement('span', { style: { fontSize: 12, color: "#888" } }, usersLm.length + " compte" + (usersLm.length > 1 ? "s" : ""))),
           React.createElement('div', { style: { overflowX: "auto" } },

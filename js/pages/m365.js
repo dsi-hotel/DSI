@@ -74,11 +74,10 @@ function Page_m365(ctx) {
         tuile("Tenants en erreur", nbErr, nbErr > 0 ? "#C53030" : "#2F855A"),
         tuile("Sans Defender", nbSansDef, nbSansDef > 0 ? "#B7791F" : "#2F855A")
       ),
-      React.createElement('div', { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 14 } },
-        [["alertes", "🚨 Alertes" + (ouv.length ? " (" + ouv.length + ")" : "")], ["tenants", "🏨 Établissements" + (nbErr ? " (⚠ " + nbErr + ")" : "")]].map(([k, l]) => React.createElement('button', { key: k, onClick: () => setMsTab(k), style: { padding: "7px 15px", border: "1px solid " + (msTab === k ? G : "#DDD"), background: msTab === k ? G + "18" : "white", color: msTab === k ? G2 : "#555", borderRadius: 20, fontSize: 12.5, cursor: "pointer", fontWeight: msTab === k ? 600 : 400 } }, l)),
-        React.createElement('a', { href: "https://security.microsoft.com/alerts", target: "_blank", rel: "noopener noreferrer", style: { marginLeft: "auto", fontSize: 12, color: "#2B6CB0", textDecoration: "none", border: "1px solid #BEE3F8", background: "white", borderRadius: 7, padding: "6px 11px" } }, "Microsoft Defender ↗"),
-        React.createElement('button', { onClick: () => loadM365(), disabled: msLoading, style: { padding: "7px 13px", background: "white", border: "1px solid #DDD", color: "#555", borderRadius: 7, fontSize: 12, cursor: "pointer" } }, msLoading ? "…" : "🔄 Actualiser")
-      ),
+      ongletsBarre([["tenants", "🏨 Établissements" + (nbErr ? " (⚠ " + nbErr + ")" : "")], ["alertes", "🚨 Alertes" + (ouv.length ? " (" + ouv.length + ")" : "")]], msTab, setMsTab, { droite: [
+        React.createElement('a', { key: "def", href: "https://security.microsoft.com/alerts", target: "_blank", rel: "noopener noreferrer", style: { marginLeft: "auto", fontSize: 12, color: "#2B6CB0", textDecoration: "none", border: "1px solid #BEE3F8", background: "white", borderRadius: 7, padding: "6px 11px" } }, "Microsoft Defender ↗"),
+        React.createElement('button', { key: "act", onClick: () => loadM365(), disabled: msLoading, style: { padding: "7px 13px", background: "white", border: "1px solid #DDD", color: "#555", borderRadius: 7, fontSize: 12, cursor: "pointer" } }, msLoading ? "…" : "🔄 Actualiser")
+      ] }),
       msMsg && React.createElement('div', { style: { fontSize: 12.5, marginBottom: 12, padding: "9px 12px", borderRadius: 8, background: msMsg.startsWith("❌") ? "#FDECEC" : "#F0F7F2", border: "1px solid " + (msMsg.startsWith("❌") ? "#F5B5B5" : "#C6E6D0"), color: msMsg.startsWith("❌") ? "#C53030" : "#2F855A", display: "flex", gap: 10, alignItems: "flex-start" } },
         React.createElement('span', { style: { flex: 1 } }, msMsg),
         React.createElement('button', { onClick: () => setMsMsg(""), style: { border: "none", background: "none", cursor: "pointer", color: "inherit", fontSize: 14 } }, "×")),

@@ -124,14 +124,15 @@ function Page_sophos(ctx) {
         tuile("Comptes en erreur", nbErreurs, nbErreurs > 0 ? "#C53030" : "#2F855A"),
         tuile("Licences à traiter", nbLic, nbLic > 0 ? "#B7791F" : "#2F855A", () => { setSoHotelFiltre(""); setSoTab("licences"); })
       ),
-      React.createElement('div', { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 14 } },
-        (soTab === "alertes" || soTab === "licences") && React.createElement('button', { onClick: () => { setSoHotelFiltre(""); setSoTab("hotels"); }, style: { padding: "7px 15px", border: "1px solid " + G, background: G + "18", color: G2, borderRadius: 20, fontSize: 12.5, cursor: "pointer", fontWeight: 600 } },
-          "← " + (soTab === "alertes" ? "Alertes" : "Licences") + (soHotelFiltre ? " · " + nomHotel(soHotelFiltre) : "") + " — retour aux établissements"),
-        [["hotels", "🏨 Établissements"], ["suppr", "🗑 À supprimer" + (soASupprimer.length ? " (" + soASupprimer.length + ")" : "")]].map(([k, l]) => React.createElement('button', { key: k, onClick: () => setSoTab(k), style: { padding: "7px 15px", border: "1px solid " + (soTab === k ? G : "#DDD"), background: soTab === k ? G + "18" : "white", color: soTab === k ? G2 : "#555", borderRadius: 20, fontSize: 12.5, cursor: "pointer", fontWeight: soTab === k ? 600 : 400 } }, l)),
-        React.createElement('button', { onClick: soDetecterAntivirus, disabled: !!(soDetectAV && soDetectAV.busy), title: "Lit dans NinjaOne l'antivirus actif de tous les PC Windows et en fait la synthèse par hôtel", style: { marginLeft: "auto", padding: "7px 13px", background: "white", border: "1px solid #DDD", color: "#555", borderRadius: 7, fontSize: 12, cursor: "pointer" } },
+      ongletsBarre([
+          ["hotels", "🏨 Établissements"],
+          (soTab === "alertes" || soTab === "licences") && [soTab, (soTab === "alertes" ? "🚨 Alertes" : "🪪 Licences") + (soHotelFiltre ? " · " + nomHotel(soHotelFiltre) : "")],
+          ["suppr", "🗑 À supprimer" + (soASupprimer.length ? " (" + soASupprimer.length + ")" : "")]
+        ], soTab, (k) => { if (k === "hotels") setSoHotelFiltre(""); setSoTab(k); }, { droite: [
+        React.createElement('button', { key: "det", onClick: soDetecterAntivirus, disabled: !!(soDetectAV && soDetectAV.busy), title: "Lit dans NinjaOne l'antivirus actif de tous les PC Windows et en fait la synthèse par hôtel", style: { marginLeft: "auto", padding: "7px 13px", background: "white", border: "1px solid #DDD", color: "#555", borderRadius: 7, fontSize: 12, cursor: "pointer" } },
           soDetectAV && soDetectAV.busy ? "Lecture NinjaOne…" : "🔎 Détecter les antivirus (NinjaOne)"),
-        React.createElement('button', { onClick: () => loadSophos(), disabled: soLoading, style: { padding: "7px 13px", background: "white", border: "1px solid #DDD", color: "#555", borderRadius: 7, fontSize: 12, cursor: "pointer" } }, soLoading ? "…" : "🔄 Actualiser")
-      ),
+        React.createElement('button', { key: "act", onClick: () => loadSophos(), disabled: soLoading, style: { padding: "7px 13px", background: "white", border: "1px solid #DDD", color: "#555", borderRadius: 7, fontSize: 12, cursor: "pointer" } }, soLoading ? "…" : "🔄 Actualiser")
+      ] }),
       soMsg && React.createElement('div', { style: { fontSize: 12.5, marginBottom: 12, padding: "9px 12px", borderRadius: 8, background: soMsg.startsWith("❌") ? "#FDECEC" : "#F0F7F2", border: "1px solid " + (soMsg.startsWith("❌") ? "#F5B5B5" : "#C6E6D0"), color: soMsg.startsWith("❌") ? "#C53030" : "#2F855A" } }, soMsg),
       soErr && React.createElement('div', { style: { fontSize: 12.5, marginBottom: 12, padding: "9px 12px", borderRadius: 8, background: "#FDECEC", border: "1px solid #F5B5B5", color: "#C53030" } }, soErr),
 

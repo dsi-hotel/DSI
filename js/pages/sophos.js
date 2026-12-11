@@ -112,27 +112,109 @@ function Page_sophos(ctx) {
     const nbLic = actifs.reduce((n, c) => n + nbLicH(c), 0);
     const ko = somme("nb_postes_ko"), muets = somme("nb_postes_muets");
 
+    // ===== COCKPIT (présentation A) : chiffres clés, état des postes, « À traiter maintenant », santé par établissement =====
+    const totPostes = somme("nb_postes"), suspects = somme("nb_postes_suspects");
+    const sains = Math.max(0, totPostes - ko - suspects - muets);
+    const suivis = hotels.map(h => ({ h, c: compteDe(h.id) })).filter(x => x.c && x.c.actif).map(x => ({ ...x, et: etatHotel(x.c) }))
+      .sort((a, b) => a.et.rank - b.et.rank || ((b.c.nb_postes_ko || 0) - (a.c.nb_postes_ko || 0)) || String(a.h.name).localeCompare(String(b.h.name)));
+    const nbCrit = suivis.filter(x => x.et.rank <= 1).length, nbSurv = suivis.filter(x => x.et.rank === 2).length;
+    const pl = (n, mot) => n + " " + mot + (n > 1 ? "s" : "");
+    const titreCockpit = nbCrit > 0 ? pl(nbCrit, "hôtel") + " critique" + (nbCrit > 1 ? "s" : "") + (ko > 0 ? ", " + pl(ko, "poste") + " en mauvaise santé" : "")
+      : nbSurv > 0 ? pl(nbSurv, "hôtel") + " à surveiller, aucun critique" : "Tout est en ordre";
+    const ouvrirHotel = (hid) => {
+      setSoHotelFiltre(""); setSoTab("hotels"); setSoOpenHotel(hid); loadSoPostes(hid);
+      setTimeout(() => { const el = document.getElementById("so-row-" + hid); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }, 120);
+    };
+    const voirAlertesHotel = (hid, tab) => { setSoHotelFiltre(hid); setSoTab(tab); };
+    // Liste « À traiter maintenant » : du plus urgent au moins urgent
+    const COUL = { 0: "#C53030", 1: "#DD6B20", 2: "#E0A526", 3: "#A0AEC0" };
+    const actions = [];
+    suivis.forEach(({ h, c }) => {
+      const n = h.name, ha = nbHautesH(c), al = nbAlertesH(c), li = nbLicH(c);
+      if (c.dernier_statut === "erreur") actions.push({ p: 0, n: 99, t: "Compte Sophos en erreur de connexion", d: n, b: "Configurer", fn: () => ouvrirHotel(h.id) });
+      if (ha > 0) actions.push({ p: 0, n: 1000 + ha, t: pl(ha, "alerte") + " haute" + (ha > 1 ? "s" : ""), d: n + (al > ha ? " · " + al + " alertes ouvertes" : ""), b: "Voir", fn: () => voirAlertesHotel(h.id, "alertes") });
+      if ((c.nb_postes_ko || 0) > 0) actions.push({ p: 0, n: c.nb_postes_ko, t: pl(c.nb_postes_ko, "poste") + " en mauvaise santé", d: n, b: "Voir", fn: () => ouvrirHotel(h.id) });
+      if (al - ha > 0) actions.push({ p: 1, n: al - ha, t: pl(al - ha, "alerte") + " ouverte" + (al - ha > 1 ? "s" : ""), d: n, b: "Voir", fn: () => voirAlertesHotel(h.id, "alertes") });
+      if (li > 0) actions.push({ p: 1, n: li, t: li > 1 ? li + " licences à traiter" : "Licence à traiter", d: n, b: "Voir", fn: () => voirAlertesHotel(h.id, "licences") });
+      if ((c.nb_postes_suspects || 0) > 0) actions.push({ p: 1, n: c.nb_postes_suspects, t: pl(c.nb_postes_suspects, "poste") + " suspect" + (c.nb_postes_suspects > 1 ? "s" : ""), d: n, b: "Voir", fn: () => ouvrirHotel(h.id) });
+      if ((c.nb_postes_muets || 0) > 0) actions.push({ p: 2, n: c.nb_postes_muets, t: pl(c.nb_postes_muets, "poste") + " muet" + (c.nb_postes_muets > 1 ? "s" : ""), d: n + " · sans nouvelles depuis plus de 7 jours", b: "Voir", fn: () => ouvrirHotel(h.id) });
+    });
+    const nonAff = soNonAffectes.filter(p => p.affectation !== "ignore").length;
+    if (nonAff > 0) actions.push({ p: 1, n: nonAff, t: pl(nonAff, "PC") + " non affecté" + (nonAff > 1 ? "s" : ""), d: "Comptes Sophos partagés entre plusieurs hôtels", b: "Affecter", fn: () => { setSoHotelFiltre(""); setSoTab("hotels"); } });
+    if (soASupprimer.length > 0) actions.push({ p: 3, n: soASupprimer.length, t: pl(soASupprimer.length, "poste") + " à supprimer de Sophos", d: "anciens PC encore présents dans la console", b: "Voir", fn: () => setSoTab("suppr") });
+    actions.sort((a, b) => a.p - b.p || b.n - a.n);
+    const carte = { background: "white", border: "1px solid #E2E4EE", borderRadius: 12 };
+    const kpi = (lbl, val, coul, sous, sombre, onClick) => React.createElement(onClick ? 'button' : 'div', { type: onClick ? "button" : undefined, onClick, title: onClick ? "Voir le détail" : undefined,
+        style: Object.assign({ textAlign: "left", padding: "14px 16px", fontFamily: "inherit", cursor: onClick ? "pointer" : "default", minWidth: 0 }, sombre ? { background: "#14142E", border: "1px solid #14142E", borderRadius: 12 } : carte) },
+      React.createElement('div', { style: { fontSize: 12, color: sombre ? "#C9C9DC" : "#5A6172" } }, lbl),
+      React.createElement('div', { style: { fontSize: 30, fontWeight: 800, color: coul, lineHeight: 1.2, margin: "2px 0" } }, String(val)),
+      React.createElement('div', { style: { fontSize: 11.5, color: sombre ? "#C9C9DC" : "#5A6172" } }, sous));
+    const segment = (n, coul, lib) => n > 0 ? React.createElement('div', { key: lib, title: lib + " : " + n, style: { width: (n / Math.max(1, totPostes) * 100) + "%", background: coul } }) : null;
+    const legende = (coul, lib, n) => React.createElement('span', { key: lib, style: { display: "inline-flex", alignItems: "center", gap: 5 } },
+      React.createElement('span', { style: { width: 10, height: 10, borderRadius: 2, background: coul } }), lib + " " + n);
+    const TUILE = { 0: ["#FDECEC", "#F5B5B5", "#9B2C2C"], 1: ["#FDECEC", "#F5B5B5", "#9B2C2C"], 2: ["#FFF6E5", "#F5D9A8", "#8A4B08"], 3: ["#E9F6EE", "#B7E0C6", "#276749"], 4: ["#F4F5F9", "#E2E4EE", "#5A6172"] };
+
     content = React.createElement('div', null,
-      React.createElement('div', { style: { fontSize: 12.5, color: "#888", marginBottom: 16, lineHeight: 1.6 } },
-        "Supervision centralisée des comptes Sophos Central de chaque établissement : alertes de sécurité et santé des postes. Les données sont actualisées automatiquement environ toutes les 20 minutes ; les nouvelles alertes de sécurité de sévérité haute sont envoyées par email à l'équipe. Cliquez sur une tuile ou sur le badge d'un hôtel pour voir le détail des alertes ou des licences."),
-      React.createElement('div', { style: { display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 16 } },
-        tuile("Établissements suivis", soComptes.filter(c => c.actif).length + " / " + hotels.length, "#0F0F24"),
-        tuile("Alertes hautes", hautes, hautes > 0 ? "#C53030" : "#2F855A"),
-        tuile("Alertes ouvertes", ouvertes, ouvertes > 0 ? "#DD6B20" : "#2F855A", () => { setSoHotelFiltre(""); setSoTab("alertes"); }),
-        tuile("Postes en mauvaise santé", ko, ko > 0 ? "#C53030" : "#2F855A"),
-        tuile("Postes muets (+7 j)", muets, muets > 0 ? "#DD6B20" : "#2F855A"),
-        tuile("Comptes en erreur", nbErreurs, nbErreurs > 0 ? "#C53030" : "#2F855A"),
-        tuile("Licences à traiter", nbLic, nbLic > 0 ? "#B7791F" : "#2F855A", () => { setSoHotelFiltre(""); setSoTab("licences"); })
-      ),
+      // En-tête : résumé + actions
+      React.createElement('div', { style: { display: "flex", alignItems: "flex-end", gap: 12, flexWrap: "wrap", marginBottom: 16 } },
+        React.createElement('div', { style: { flex: "1 1 360px", minWidth: 0 } },
+          React.createElement('div', { style: { fontSize: 11.5, fontWeight: 700, letterSpacing: ".08em", color: G2, textTransform: "uppercase" } }, "Antivirus · " + suivis.length + " établissements suivis sur " + hotels.length),
+          React.createElement('div', { style: { fontSize: isMobile ? 21 : 26, fontWeight: 800, color: "#1a1a3e", marginTop: 4 } }, titreCockpit)),
+        React.createElement('button', { onClick: soDetecterAntivirus, disabled: !!(soDetectAV && soDetectAV.busy), title: "Lit dans NinjaOne l'antivirus actif de tous les PC Windows et en fait la synthèse par hôtel", style: { padding: "9px 14px", background: "white", border: "1px solid #DDE0EA", color: "#1a1a3e", borderRadius: 8, fontSize: 12.5, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" } },
+          soDetectAV && soDetectAV.busy ? "Lecture NinjaOne…" : "🔎 Détecter les antivirus (NinjaOne)"),
+        React.createElement('button', { onClick: () => loadSophos(), disabled: soLoading, style: { padding: "9px 16px", background: G, border: "1px solid " + G, color: "#14142E", borderRadius: 8, fontSize: 12.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" } }, soLoading ? "Actualisation…" : "🔄 Actualiser")),
+      // Chiffres clés
+      React.createElement('div', { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 12, marginBottom: 12 } },
+        kpi("Alertes hautes", hautes, hautes > 0 ? "#FF8A80" : "#68D391", ouvertes + " alerte" + (ouvertes > 1 ? "s" : "") + " ouverte" + (ouvertes > 1 ? "s" : ""), true, () => { setSoHotelFiltre(""); setSoTab("alertes"); }),
+        kpi("Mauvaise santé", ko, ko > 0 ? "#C53030" : "#2F855A", "postes"),
+        kpi("Postes muets (+7 j)", muets, muets > 0 ? "#B45309" : "#2F855A", "plus de nouvelles"),
+        kpi("Licences à traiter", nbLic, nbLic > 0 ? "#B45309" : "#2F855A", nbLic > 0 ? "à renouveler" : "rien à signaler", false, () => { setSoHotelFiltre(""); setSoTab("licences"); }),
+        kpi("Comptes en erreur", nbErreurs, nbErreurs > 0 ? "#C53030" : "#2F855A", nbErreurs > 0 ? "à reconfigurer" : "tous joignables")),
+      // État des postes
+      totPostes > 0 && React.createElement('div', { style: Object.assign({ padding: "14px 16px", marginBottom: 16 }, carte) },
+        React.createElement('div', { style: { display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", fontSize: 13, marginBottom: 9 } },
+          React.createElement('b', { style: { color: "#1a1a3e" } }, "État des postes — tous établissements"),
+          React.createElement('span', { style: { display: "flex", gap: 14, flexWrap: "wrap", fontSize: 12, color: "#5A6172" } },
+            React.createElement('span', null, totPostes + " postes"),
+            legende("#38A169", "Sains", sains), legende("#C53030", "Mauvais", ko), legende("#DD6B20", "Suspects", suspects), legende("#F6C66B", "Muets", muets))),
+        React.createElement('div', { style: { display: "flex", height: 14, borderRadius: 7, overflow: "hidden", background: "#EEF0F5" } },
+          segment(sains, "#38A169", "Sains"), segment(ko, "#C53030", "Mauvais"), segment(suspects, "#DD6B20", "Suspects"), segment(muets, "#F6C66B", "Muets"))),
+      // À traiter maintenant + santé par établissement
+      React.createElement('div', { style: { display: "flex", gap: 18, flexWrap: "wrap", alignItems: "flex-start", marginBottom: 22 } },
+        React.createElement('div', { style: Object.assign({ flex: "1 1 400px", minWidth: 0, padding: "16px 18px" }, carte) },
+          React.createElement('div', { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 6 } },
+            React.createElement('div', { style: { fontSize: 15, fontWeight: 700, color: "#1a1a3e" } }, "À traiter maintenant"),
+            React.createElement('span', { style: { fontSize: 12, color: "#5A6172" } }, pl(actions.length, "action"))),
+          actions.length === 0
+            ? React.createElement('div', { style: { padding: "18px 0", fontSize: 13, color: "#276749" } }, "✅ Rien à traiter pour le moment.")
+            : React.createElement('div', { style: { maxHeight: 470, overflowY: "auto", margin: "0 -4px", padding: "0 4px" } },
+                actions.map((a, i) => React.createElement('div', { key: i, style: { display: "flex", gap: 12, alignItems: "center", padding: "11px 0", borderTop: "1px solid #EEF0F5" } },
+                  React.createElement('span', { style: { width: 10, height: 10, borderRadius: 5, background: COUL[a.p], flexShrink: 0 } }),
+                  React.createElement('div', { style: { flex: 1, minWidth: 0 } },
+                    React.createElement('div', { style: { fontSize: 13.5, fontWeight: 600, color: "#1a1a3e" } }, a.t),
+                    React.createElement('div', { style: { fontSize: 12, color: "#5A6172", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, a.d)),
+                  React.createElement('button', { type: "button", onClick: a.fn, style: { height: 32, padding: "0 13px", borderRadius: 8, border: "1px solid #DDE0EA", background: "white", fontSize: 12.5, fontWeight: 600, color: "#1a1a3e", cursor: "pointer", fontFamily: "inherit", flexShrink: 0 } }, a.b))))),
+        React.createElement('div', { style: { flex: "1 1 460px", minWidth: 0 } },
+          React.createElement('div', { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 8 } },
+            React.createElement('div', { style: { fontSize: 15, fontWeight: 700, color: "#1a1a3e" } }, "Santé par établissement"),
+            React.createElement('span', { style: { fontSize: 12, color: "#5A6172" } }, "clic = détail de l'hôtel")),
+          React.createElement('div', { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: 10 } },
+            suivis.map(({ h, c, et }) => {
+              const pr = protectionDe(h, c);
+              const [bg, bd, tx] = TUILE[et.rank] || TUILE[4];
+              const det = [(c.nb_postes || 0) + " PC", (c.nb_postes_ko || 0) && c.nb_postes_ko + " mauvais", nbAlertesH(c) && pl(nbAlertesH(c), "alerte"), (c.nb_postes_suspects || 0) && c.nb_postes_suspects + " suspect" + (c.nb_postes_suspects > 1 ? "s" : ""), (c.nb_postes_muets || 0) && c.nb_postes_muets + " muet" + (c.nb_postes_muets > 1 ? "s" : "")].filter(Boolean).join(" · ");
+              return React.createElement('button', { key: h.id, type: "button", onClick: () => ouvrirHotel(h.id), title: "Ouvrir le détail de " + h.name,
+                  style: { textAlign: "left", background: bg, border: "1px solid " + bd, borderRadius: 12, padding: "12px 13px", minHeight: 92, cursor: "pointer", fontFamily: "inherit", display: "flex", flexDirection: "column", gap: 4, minWidth: 0 } },
+                React.createElement('b', { style: { fontSize: 13.5, color: "#1a1a3e", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "100%" } }, h.name),
+                React.createElement('span', { style: { fontSize: 11.5, fontWeight: 600, color: tx } }, et.l + (pr.actuel ? " · " + ((AV[pr.actuel] || {}).l || pr.actuel) : "") + (pr.soc ? " · " + ((SOC[pr.soc] || {}).l || pr.soc).replace(" SOC", "") : "")),
+                React.createElement('span', { style: { fontSize: 11.5, color: "#5A6172" } }, det));
+            })))),
+      React.createElement('div', { style: { fontSize: 15, fontWeight: 700, color: "#1a1a3e", marginBottom: 4 } }, "Détail par établissement"),
       ongletsBarre([
           ["hotels", "🏨 Établissements"],
           (soTab === "alertes" || soTab === "licences") && [soTab, (soTab === "alertes" ? "🚨 Alertes" : "🪪 Licences") + (soHotelFiltre ? " · " + nomHotel(soHotelFiltre) : "")],
           ["suppr", "🗑 À supprimer" + (soASupprimer.length ? " (" + soASupprimer.length + ")" : "")]
-        ], soTab, (k) => { if (k === "hotels") setSoHotelFiltre(""); setSoTab(k); }, { droite: [
-        React.createElement('button', { key: "det", onClick: soDetecterAntivirus, disabled: !!(soDetectAV && soDetectAV.busy), title: "Lit dans NinjaOne l'antivirus actif de tous les PC Windows et en fait la synthèse par hôtel", style: { marginLeft: "auto", padding: "7px 13px", background: "white", border: "1px solid #DDD", color: "#555", borderRadius: 7, fontSize: 12, cursor: "pointer" } },
-          soDetectAV && soDetectAV.busy ? "Lecture NinjaOne…" : "🔎 Détecter les antivirus (NinjaOne)"),
-        React.createElement('button', { key: "act", onClick: () => loadSophos(), disabled: soLoading, style: { padding: "7px 13px", background: "white", border: "1px solid #DDD", color: "#555", borderRadius: 7, fontSize: 12, cursor: "pointer" } }, soLoading ? "…" : "🔄 Actualiser")
-      ] }),
+        ], soTab, (k) => { if (k === "hotels") setSoHotelFiltre(""); setSoTab(k); }),
       soMsg && React.createElement('div', { style: { fontSize: 12.5, marginBottom: 12, padding: "9px 12px", borderRadius: 8, background: soMsg.startsWith("❌") ? "#FDECEC" : "#F0F7F2", border: "1px solid " + (soMsg.startsWith("❌") ? "#F5B5B5" : "#C6E6D0"), color: soMsg.startsWith("❌") ? "#C53030" : "#2F855A" } }, soMsg),
       soErr && React.createElement('div', { style: { fontSize: 12.5, marginBottom: 12, padding: "9px 12px", borderRadius: 8, background: "#FDECEC", border: "1px solid #F5B5B5", color: "#C53030" } }, soErr),
 
@@ -316,7 +398,7 @@ function Page_sophos(ctx) {
           const coulPoint = horsSophos ? "#A0AEC0" : et.c;
           const voirAlertes = (tab) => (e) => { e.stopPropagation(); setSoHotelFiltre(h.id); setSoTab(tab); };
           const cellule = (style, ...kids) => React.createElement('div', { style: Object.assign({ minWidth: 0, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }, style || {}) }, ...kids);
-          return React.createElement('div', { key: h.id, style: { borderTop: "1px solid #F0F0F5" } },
+          return React.createElement('div', { key: h.id, id: "so-row-" + h.id, style: { borderTop: "1px solid #F0F0F5", scrollMarginTop: 90 } },
             React.createElement('div', { style: isMobile
                 ? { display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", flexWrap: "wrap" }
                 : { display: "grid", gridTemplateColumns: GRILLE, gap: 12, alignItems: "center", padding: "9px 15px" } },

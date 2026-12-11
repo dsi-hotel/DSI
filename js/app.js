@@ -1030,8 +1030,9 @@ function App() {
     { key: "tickets",    page: "planning",           icon: "📅", label: "Planning équipe", grp: "org" },
     { key: "docs",       page: "completude",         icon: "🎯", label: "Tableau de bord hôtels", grp: "sec" },
     { key: "docs",       page: "backups",            icon: "💾", label: "Sauvegardes", grp: "sec" },
-    { key: "docs",       page: "sophos",             icon: "🔒", label: "Sécurité Anti Virus", grp: "sec" },
-    { key: "docs",       page: "m365",               icon: "🛡️", label: "Sécurité Microsoft", grp: "sec" },
+    // Sécurité Anti Virus et Sécurité Microsoft : regroupées dans « Veille et sécurité » (onglets), retirées du menu (déc. 2026)
+    { key: "docs",       page: "sophos",             icon: "🔒", label: "Sécurité Anti Virus", grp: "sec", cache: true },
+    { key: "docs",       page: "m365",               icon: "🛡️", label: "Sécurité Microsoft", grp: "sec", cache: true },
     { key: "docs",       page: "licences-m365",      icon: "🪪", label: "Licences Microsoft 365", grp: "sec" },
     { key: "docs",       page: "audit-securite",     icon: "🔎", label: "Audit sécurité (lecture seule)", grp: "sec" },
     { key: "docs",       page: "checklist",          icon: "✅", label: "Check-list", grp: "sec" },
@@ -1041,6 +1042,8 @@ function App() {
     { key: "rapports",   page: "rapports",           icon: "📝", label: "Rapports d'intervention", grp: "rap" },
     { key: "rapports",   page: "capex",              icon: "💰", label: "CAPEX", grp: "rap" },
     { key: "ninjaone",   page: "ninjaone",           icon: "🖥️", label: "Rapports de sécurité", grp: "rap" },
+    // Entrée directe de la barre du haut, après Administration (onglets : Veille, Antivirus, Microsoft 365)
+    { key: "docs",       page: "veille",             icon: "📡", label: "Veille et sécurité" },
   ];
   // Libellés des droits (page Administrateurs) : un droit par clé, sans doublon.
   const PERM_LABELS = {
@@ -4563,6 +4566,8 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   // ============================================================
   const [soComptes, setSoComptes] = useState([]);
   const [soAlertes, setSoAlertes] = useState([]);
+  // Veille et sécurité : nombre de failles urgentes non traitées (badge du menu et de l'onglet)
+  const [veilleNbUrgent, setVeilleNbUrgent] = useState(0);
   const [soLoading, setSoLoading] = useState(false);
   const [soErr, setSoErr] = useState("");
   const [soMsg, setSoMsg] = useState("");
@@ -5555,8 +5560,15 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   useEffect(() => {
     if (!isAdmin) return;
     if (page === "sophos") loadSophos();
-    else if (page === "accueil") loadSophos(true);
+    else if (page === "accueil" || page === "veille" || page === "m365") loadSophos(true);
   }, [page, profile]);
+  // Badge « Veille et sécurité » : failles urgentes récentes (21 j) non traitées
+  useEffect(() => {
+    if (!isAdmin) return;
+    sb.from("veille_articles").select("id", { count: "exact", head: true }).not("urgent", "is", null).is("traite_le", null)
+      .gte("publie_le", new Date(Date.now() - 21 * 86400000).toISOString())
+      .then(({ count, error }) => { if (!error && typeof count === "number") setVeilleNbUrgent(count); }, () => {});
+  }, [isAdmin, page]);
 
   // ============================================================
   //  SÉCURITÉ MICROSOFT 365 — alertes Microsoft Defender de chaque tenant client.
@@ -5840,7 +5852,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   useEffect(() => {
     if (!isAdmin) return;
     if (page === "m365") loadM365();
-    else if (page === "accueil") loadM365(true);
+    else if (page === "accueil" || page === "veille" || page === "sophos") loadM365(true);
     if (page !== "m365" && page !== "accueil") return;
     const it = setInterval(() => loadM365(true), 120000);
     return () => clearInterval(it);
@@ -8601,7 +8613,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
 const auditSecuriteActif = !!((hotels || []).find(h => h.id === myHotelId) || {}).audit_securite;
 const nav = isAdmin
     ? (() => {
-        const items = ADMIN_SECTIONS.filter(sectionVisible).filter(s => !(peutTdb && s.page === "completude")).map(s => ({ p: s.page, icon: s.icon, label: s.label, grp: s.grp }));
+        const items = ADMIN_SECTIONS.filter(sectionVisible).filter(s => !s.cache).filter(s => !(peutTdb && s.page === "completude")).map(s => ({ p: s.page, icon: s.icon, label: s.label, grp: s.grp }));
         // Tableau de bord en tête de menu. Pendant l'essai, pour les comptes autorisés, c'est le Tableau de bord hôtels ;
         // l'ancien tableau de bord reste accessible dans le menu Support.
         if (peutTdb) {
@@ -9046,6 +9058,13 @@ const nav = isAdmin
     setMsTab, setMsVoirInfo, setMsVoirResolues, setPendingTicketRef
   });
 
+  if (page === "veille" && isAdmin) content = Page_veille({
+    hotels, isMobile, profile, adminFromName: adminFromName(), setVeilleNbUrgent
+  });
+  // Veille et sécurité : barre d'onglets Veille / Antivirus / Microsoft 365 au-dessus des trois pages
+  if ((page === "veille" || page === "sophos" || page === "m365") && isAdmin) content = React.createElement('div', null,
+    veilleOnglets({ page, go, soAlertes, soComptes, msTenants, msAlertes, veilleNbUrgent }), content);
+
   if (page === "rapport-tickets" && isAdmin) content = Page_rapport_tickets({
     content, adressesConnues, destinatairesEnvoi, envoyerRapportTicketsEmail, fmtDateFr,
     genererRapportTickets, hotels, ouvrirEnvoiRapport, rapTkAu, rapTkDu, rapTkEnvoi, rapTkGenere, rapTkHotel,
@@ -9122,7 +9141,7 @@ const nav = isAdmin
   const nbAlertesDefenderMenu = isAdmin ? tickets.filter(t => estAlerteMicrosoft(t) && t.status !== "closed").length : 0;
   const nbAlertesSophosMenu = isAdmin ? tickets.filter(t => estAlerteSophos(t) && t.status !== "closed").length : 0;
   const nbAlertesBackupMenu = isAdmin ? tickets.filter(t => estAlerteBackup(t) && t.status !== "closed").length : 0;
-  const pageTitle = isAdmin ? (page === "accueil" ? "Tableau de bord" : page === "aide-interne" ? "Base de connaissances interne" : page === "suppr-ticket" ? "Suppression de ticket" : page === "admins" ? "Administrateurs" : page === "login-logs" ? "Journal des connexions" : page === "securite" ? "Double authentification — Appareils" : page === "client-admin" ? "Établissements" : page === "proc-admin" ? "Procédures clients" : page === "docs-techniques" ? "Infrastructure" : page === "tickets-admin" ? "Tickets" : page === "rapport-jour" ? "Rapport du jour — tickets ouverts" : page === "rapport-tickets" ? "Suivi des tickets" : page === "projets" ? "Projets" : page === "rapports" ? "Rapports d'intervention" : page === "ninjaone" ? "Rapports de sécurité" : page === "reponses-types" ? "Réponses types" : page === "backups" ? "Sauvegardes" : page === "completude" ? "Tableau de bord hôtels — complétude et conformité" : page === "sophos" ? "Sécurité Anti Virus" : page === "m365" ? "Sécurité Microsoft 365" : page === "licences-m365" ? "Licences Microsoft 365" : page === "audit-securite" ? "Audit sécurité — lecture seule" : page === "checklist" ? "Check-list sécurité serveurs" : page === "inventaire" ? "Inventaire serveurs — versions, Care Pack, antivirus" : page === "planning" ? "Planning équipe" : page === "historique-comptes" ? "Historique des comptes" : page === "templates" ? "Créations / Modifications" : page === "capex" ? "CAPEX — Plan d'investissement" : "Procédures clients") : (page === "accueil" ? "Accueil" : page === "historique-comptes" ? "Historique des comptes" : page === "knowledge" ? "Procédures" : page === "mon-installation" ? "Mon infrastructure" : page === "contact" ? "Nouvelle demande" : page === "templates" ? "Créations / Modifications" : page === "tickets-client" ? "Mes demandes" : page === "rapport-securite" ? "Rapports de sécurité" : page === "rapport-intervention" ? "Rapports d'intervention" : page === "licences-m365" ? "Licences Microsoft 365" : page === "rapport-tickets" ? "Suivi des tickets" : page === "securite" ? "Mes téléphones (MFA)" : page === "capex" ? "CAPEX — Plan d'investissement" : page === "sauvegardes-client" ? "Sauvegardes" : page === "audit-securite" ? "Audit sécurité — lecture seule" : "Procédure");
+  const pageTitle = isAdmin ? (page === "accueil" ? "Tableau de bord" : page === "aide-interne" ? "Base de connaissances interne" : page === "suppr-ticket" ? "Suppression de ticket" : page === "admins" ? "Administrateurs" : page === "login-logs" ? "Journal des connexions" : page === "securite" ? "Double authentification — Appareils" : page === "client-admin" ? "Établissements" : page === "proc-admin" ? "Procédures clients" : page === "docs-techniques" ? "Infrastructure" : page === "tickets-admin" ? "Tickets" : page === "rapport-jour" ? "Rapport du jour — tickets ouverts" : page === "rapport-tickets" ? "Suivi des tickets" : page === "projets" ? "Projets" : page === "rapports" ? "Rapports d'intervention" : page === "ninjaone" ? "Rapports de sécurité" : page === "reponses-types" ? "Réponses types" : page === "backups" ? "Sauvegardes" : page === "completude" ? "Tableau de bord hôtels — complétude et conformité" : (page === "sophos" || page === "m365" || page === "veille") ? "Veille et sécurité" : page === "licences-m365" ? "Licences Microsoft 365" : page === "audit-securite" ? "Audit sécurité — lecture seule" : page === "checklist" ? "Check-list sécurité serveurs" : page === "inventaire" ? "Inventaire serveurs — versions, Care Pack, antivirus" : page === "planning" ? "Planning équipe" : page === "historique-comptes" ? "Historique des comptes" : page === "templates" ? "Créations / Modifications" : page === "capex" ? "CAPEX — Plan d'investissement" : "Procédures clients") : (page === "accueil" ? "Accueil" : page === "historique-comptes" ? "Historique des comptes" : page === "knowledge" ? "Procédures" : page === "mon-installation" ? "Mon infrastructure" : page === "contact" ? "Nouvelle demande" : page === "templates" ? "Créations / Modifications" : page === "tickets-client" ? "Mes demandes" : page === "rapport-securite" ? "Rapports de sécurité" : page === "rapport-intervention" ? "Rapports d'intervention" : page === "licences-m365" ? "Licences Microsoft 365" : page === "rapport-tickets" ? "Suivi des tickets" : page === "securite" ? "Mes téléphones (MFA)" : page === "capex" ? "CAPEX — Plan d'investissement" : page === "sauvegardes-client" ? "Sauvegardes" : page === "audit-securite" ? "Audit sécurité — lecture seule" : "Procédure");
 
   // Styles de la barre latérale : escamotable sur mobile, fixe au défilement sur desktop
   const sidebarStyle = isMobile
@@ -9244,7 +9263,7 @@ const nav = isAdmin
     "client-admin": "Fiches hôtels et contacts", "proc-admin": "Procédures partagées avec les hôtels", "docs-techniques": "Réseau, serveurs et accès par hôtel",
     "historique-comptes": "Créations et suppressions de comptes", "tickets-admin": "Demandes clients, appels et alertes", "reponses-types": "Modèles de réponse aux tickets",
     "aide-interne": "Procédures internes de l'équipe", templates: "Demandes pré-remplies", projets: "Suivi des projets clients", planning: "Présences et interventions de l'équipe",
-    backups: "État des sauvegardes par hôtel", sophos: "Alertes et postes dégradés", m365: "Alertes Defender et Microsoft 365", "licences-m365": "Licences par établissement",
+    backups: "État des sauvegardes par hôtel", sophos: "Alertes et postes dégradés", m365: "Alertes Defender et Microsoft 365", veille: "Failles, mises à jour, piratages, antivirus et Microsoft 365", "licences-m365": "Licences par établissement",
     checklist: "Contrôles de sécurité des serveurs", inventaire: "Versions, Care Pack, antivirus", "rapport-jour": "Tickets ouverts du jour", "rapport-tickets": "Statistiques et délais",
     rapports: "Comptes rendus d'intervention", capex: "Plan d'investissement", ninjaone: "Rapports de sécurité des postes", admins: "Comptes et droits des administrateurs",
     "login-logs": "Historique des connexions", securite: "Appareils de double authentification", "suppr-ticket": "Supprimer définitivement un ticket",
@@ -9298,7 +9317,8 @@ const nav = isAdmin
             nb > 0 && React.createElement('span', { style: { width: 7, height: 7, borderRadius: 4, background: "#E53E3E", animation: "dsiPulseRouge 1.4s ease-in-out infinite" } }),
             React.createElement('span', { className: "dsi-chev" }, React.createElement('svg', { className: "dsi-ico", width: 12, height: 12, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2.6, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" }, React.createElement('path', { d: "M6 9l6 6 6-6" }))));
         }),
-        navSimples.filter(it => it.p !== "accueil").map(it => navLien(it.p, { key: it.p, className: "dsi-top dsi-lien" + (page === it.p ? " cur" : "") }, it.label))
+        navSimples.filter(it => it.p !== "accueil").map(it => navLien(it.p, { key: it.p, className: "dsi-top dsi-lien" + ((page === it.p || (it.p === "veille" && (page === "sophos" || page === "m365"))) ? " cur" : "") },
+          it.label, it.p === "veille" && veilleNbUrgent > 0 && React.createElement('span', { style: { minWidth: 18, height: 18, padding: "0 5px", borderRadius: 9, background: "#D63B3B", color: "white", fontSize: 10.5, fontWeight: 700, display: "inline-flex", alignItems: "center", justifyContent: "center", marginLeft: 6 } }, veilleNbUrgent)))
       ),
       isAdmin && React.createElement('button', { onClick: ouvrirEspaceClient, disabled: apercuBusy, title: "Voir le portail comme un client",
         style: { fontSize: 11, fontWeight: 700, color: "white", background: "rgba(255,255,255,.08)", border: "1px solid " + G + "66", borderRadius: 20, padding: "5px 12px", whiteSpace: "nowrap", flexShrink: 0, cursor: apercuBusy ? "wait" : "pointer", opacity: apercuBusy ? 0.6 : 1 } },
@@ -9357,7 +9377,8 @@ const nav = isAdmin
   const dansOnglets = onglets.some(o => o.actif);
   const sectionsPlus = [
     ...navGroupes.map(g => ({ id: g.id, label: g.cfg.label, items: g.items })),
-    ...(navSimples.filter(i => i.p !== "accueil").length ? [{ id: "autres", label: "Mon compte", items: navSimples.filter(i => i.p !== "accueil") }] : [])
+    ...(navSimples.some(i => i.p === "veille") ? [{ id: "veille", label: "Veille et sécurité", items: navSimples.filter(i => i.p === "veille") }] : []),
+    ...(navSimples.filter(i => i.p !== "accueil" && i.p !== "veille").length ? [{ id: "autres", label: "Mon compte", items: navSimples.filter(i => i.p !== "accueil" && i.p !== "veille") }] : [])
   ];
   const btnCompte = { display: "flex", alignItems: "center", gap: 8, padding: "0 14px", height: 44, background: "#F4F5FA", border: "none", borderRadius: 12, fontSize: 13, fontWeight: 600, color: "#1F2340", cursor: "pointer" };
   const mobileNav = isMobile && React.createElement(React.Fragment, null,

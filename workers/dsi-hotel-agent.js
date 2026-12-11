@@ -3247,6 +3247,41 @@ async function routeRetour(env, body, auth) {
   return { status: 200, body: { success: true } };
 }
 
+/* ====== Veille et sécurité : installation des mises à jour via NinjaOne (page « Veille et sécurité ») ======
+   POST /patch/apply { type: "os" | "software", ninja_ids: [ids NinjaOne], objet }
+   Réservé aux administrateurs DSI Hotel avec double authentification. Au plus 150 machines par appel.
+   NinjaOne installe les correctifs APPROUVÉS par la politique de chaque appareil (pas un correctif précis). */
+const PATCH_MAX = 150;
+async function routePatchApply(env, body, auth) {
+  if (auth.aal !== "aal2") return { status: 403, body: { error: "Double authentification (MFA) requise pour lancer des mises à jour." } };
+  const type = body.type === "software" ? "software" : "os";
+  const ids = [...new Set((Array.isArray(body.ninja_ids) ? body.ninja_ids : []).map(x => String(x).replace(/[^0-9]/g, "")).filter(Boolean))];
+  if (!ids.length) return { status: 400, body: { error: "Aucune machine sélectionnée." } };
+  if (ids.length > PATCH_MAX) return { status: 400, body: { error: "Trop de machines en une fois (" + ids.length + ", maximum " + PATCH_MAX + ")." } };
+  // On ne pilote que des machines connues de l'inventaire du portail
+  const connues = await sbJson(env, "machines?select=ninja_id&ninja_id=in.(" + ids.join(",") + ")").catch(() => []);
+  const ok = new Set((connues || []).map(m => String(m.ninja_id)));
+  let g = await ninjaToken(env);
+  const resultats = [];
+  for (const id of ids) {
+    if (!ok.has(id)) { resultats.push({ id, ok: false, erreur: "machine inconnue de l'inventaire" }); continue; }
+    const appel = jt => fetch(jt.host + "/v2/device/" + encodeURIComponent(id) + "/patch/" + type + "/apply", {
+      method: "POST", headers: { Authorization: "Bearer " + jt.token, Accept: "application/json" },
+    });
+    let res = await appel(g);
+    if (res.status === 401) { ninjaCache = null; g = await ninjaToken(env); res = await appel(g); }
+    if (res.ok) resultats.push({ id, ok: true });
+    else {
+      const txt = await res.text().catch(() => "");
+      resultats.push({ id, ok: false, erreur: "NinjaOne " + res.status + " " + txt.slice(0, 120) });
+      if (res.status === 401 || res.status === 403) break;
+    }
+  }
+  const acceptes = resultats.filter(r => r.ok).length;
+  console.log("Veille : patch " + type + " demandé par " + auth.nom + " sur " + ids.length + " machine(s), " + acceptes + " accepté(s) — " + String(body.objet || "").slice(0, 120));
+  return { status: 200, body: { acceptes, refuses: resultats.length - acceptes, resultats } };
+}
+
 /* ================================= Routeur ================================= */
 
 const ROUTES = {
@@ -3267,6 +3302,7 @@ const ROUTES = {
   "/provisioning/m365-fait": (env, body) => provM365Fait(env, body),
   "/m365/diagnostic": (env, body) => routeM365Diagnostic(env, body),
   "/audit/actualiser": (env, body) => routeAuditActualiser(env, body),
+  "/patch/apply": (env, body, auth) => routePatchApply(env, body, auth),
   "/rapport-quotidien": async (env) => ({ status: 200, body: await envoyerRapportQuotidien(env, new Date()) }),
   "/auto-passage": async (env, body) => {
     if (body.ticketId && !uuidValide(body.ticketId)) return { status: 400, body: { error: "ticketId invalide" } };

@@ -9069,7 +9069,7 @@ const nav = isAdmin
   });
   // Veille et sécurité : barre d'onglets Veille / Antivirus / Microsoft 365 au-dessus des trois pages
   if ((page === "veille" || page === "sophos" || page === "m365") && isAdmin) content = React.createElement('div', null,
-    veilleOnglets({ page, go, soAlertes, soComptes, msTenants, msAlertes, veilleNbUrgent }), content);
+    veilleOnglets({ page, go, soAlertes, soComptes, msTenants, msAlertes, veilleNbUrgent, isMobile }), content);
 
   if (page === "rapport-tickets" && isAdmin) content = Page_rapport_tickets({
     content, adressesConnues, destinatairesEnvoi, envoyerRapportTicketsEmail, fmtDateFr,

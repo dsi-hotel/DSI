@@ -5753,8 +5753,10 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
       const q = new URLSearchParams(window.location.search);
       if (q.get("admin_consent") || q.get("state") === "provisioning" || q.get("state") === "blocage" || q.get("state") === "lecture" || q.get("error_description")) return "tenants";
     } catch (e) {}
-    return "alertes";
+    return "tenants";
   });
+  // En arrivant sur la page Microsoft 365, on ouvre toujours la vue « Établissements »
+  useEffect(() => { if (page === "m365") setMsTab("tenants"); }, [page]);
   const [msVoirResolues, setMsVoirResolues] = useState(false);
   const [msVoirInfo, setMsVoirInfo] = useState(true);
   const [msFiltre, setMsFiltre] = useState("");

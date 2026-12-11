@@ -259,7 +259,7 @@ function CompletudeTableau({ hotels, isMobile, setPage, adminFromName, ouvrir })
         e('div', { style: { fontSize: 12.5, color: "#5A6172", maxWidth: 640, lineHeight: 1.5 } }, mode === "comp"
           ? "Ce score indique si tout ce qu'on doit savoir sur l'hôtel est bien rempli dans le portail. Le trait noir sur chaque barre montre la moyenne de tous les hôtels."
           : "Ce score indique si ce qu'on surveille est en bon état : mises à jour, sauvegardes, antivirus, alertes… Le trait noir marque l'objectif de " + CPL_OBJECTIF_CONF + " %. « — » veut dire qu'on n'a pas encore assez d'informations sur l'hôtel pour le calculer.")),
-      e('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "minmax(0, 2.2fr) minmax(280px, 1fr)", gap: 12, marginBottom: 14, alignItems: "stretch" } },
+      e('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "minmax(0, 2.2fr) minmax(280px, 1fr)", gap: 12, marginBottom: 14, alignItems: "stretch" } },
         carte([
           e('div', { key: "t", style: { fontSize: 14, fontWeight: 700, marginBottom: 8 } }, (mode === "comp" ? "Complétude" : "Conformité") + " par hôtel"),
           e(CplCarte, { key: "c", liste: filtreSoc(liste), valeur: scoreDe, onHotel: ouvrirFiche })], { padding: 12 }),
@@ -276,7 +276,7 @@ function CompletudeTableau({ hotels, isMobile, setPage, adminFromName, ouvrir })
             return e('button', { key: x.id, onClick: () => ouvrirFiche(x.id), style: { display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%", gap: 8, padding: "6px 0", border: "none", borderBottom: "1px solid #EEF0F4", background: "none", cursor: "pointer", fontSize: 13, color: "#14171F", textAlign: "left" } },
               e('span', null, x.nom), e('span', { style: { padding: "2px 8px", borderRadius: 999, fontSize: 12, fontWeight: 700, background: b.bg, color: b.fg } }, v + " %"));
           })], { display: "flex", flexDirection: "column" })),
-      e('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(3, minmax(0, 1fr))", gap: 12, marginBottom: 14 } },
+      e('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "repeat(3, minmax(0, 1fr))", gap: 12, marginBottom: 14 } },
         tuile("Moyenne de tous les hôtels", moy == null ? "—" : moy + " %", (moy == null ? "" : cplBande(moy).tier + " · ") + "sur " + vals.length + " hôtels" + (mode === "conf" ? " mesurés · objectif " + CPL_OBJECTIF_CONF + " %" : " suivis"), moy),
         tuile("Hôtels à 70 % ou plus", String(vals.filter(v => v >= 70).length), "sur " + tri.length + " hôtels affichés", 70),
         tuile(mode === "comp" ? "Hôtels sous 50 %" : "Hôtels sans score", String(mode === "comp" ? vals.filter(v => v < 50).length : tri.length - vals.length), mode === "comp" ? "priorité des prochaines visites" : "pas assez d'infos pour mesurer", mode === "comp" ? 0 : null)),
@@ -341,7 +341,7 @@ function CompletudeTableau({ hotels, isMobile, setPage, adminFromName, ouvrir })
       charger();
     };
     const SRC = { A: ["Automatique", "#E3ECFB", "#163F86"], M: ["Saisie", "#FBEFD9", "#6B4500"], V: ["Visite", "#EDE6F7", "#4B2A80"] };
-    return e('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 16, alignItems: "start" } },
+    return e('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1fr 1fr", gap: 16, alignItems: "start" } },
       ["comp", "conf"].map(sc => {
         const cs = data.criteres.filter(c => c.score === sc);
         const total = cs.filter(c => c.actif).reduce((s, c) => s + c.points, 0);
@@ -560,7 +560,7 @@ function CompletudeFiche({ x, ref, liste, data, hotels, isMobile, setPage, admin
   const val = (v, t) => v ? e('span', null, v) : vide(t);
   const titre = (t, extra) => e('div', { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 } }, e('h3', { style: { margin: 0, fontSize: 16 } }, t), extra);
   const lienPage = (lbl, p) => e('button', { onClick: () => setPage(p), style: { background: "none", border: "none", color: "#1E4FA8", fontSize: 12.5, cursor: "pointer", padding: 0 } }, lbl + " →");
-  const grille = (paires) => e('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "190px minmax(0, 1fr)", gap: "7px 14px", fontSize: 13.5 } },
+  const grille = (paires) => e('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "190px minmax(0, 1fr)", gap: "7px 14px", fontSize: 13.5 } },
     paires.map(([k, v], i) => [e('div', { key: "k" + i, style: { color: "#5A6172" } }, k), e('div', { key: "v" + i }, v)]));
   const badgesDom = (k) => e('div', { style: { display: "flex", gap: 6 } },
     x.domC[k] !== undefined && e('span', { style: { fontSize: 12, padding: "2px 8px", borderRadius: 999, background: "#E3ECFB", color: "#163F86", fontWeight: 600 } }, "Infos " + (x.domC[k] == null ? "—" : x.domC[k] + " %")),
@@ -711,7 +711,7 @@ function CompletudeFiche({ x, ref, liste, data, hotels, isMobile, setPage, admin
       l.length === 0 ? e('div', { style: { fontSize: 13, color: "#2F855A", fontWeight: 600 } }, "Tout est fait ✓") :
       e('div', { "data-noprint": "1", style: { display: isMobile ? "none" : "grid", gridTemplateColumns: "100px minmax(0, 1fr) 70px 330px 46px 200px", gap: 10, fontSize: 10.5, fontWeight: 700, color: "#8A90A0", textTransform: "uppercase", letterSpacing: ".03em", paddingBottom: 2 } },
         e('span', null), e('span', null), e('span', null), e('span', null), e('span', { title: "Cette information ne s'applique pas à cet hôtel : elle sort du calcul", style: { textAlign: "center" } }, "N/A"), e('span', null)),
-      l.length > 0 && l.map(r => e('div', { key: r.code, style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "100px minmax(0, 1fr) 70px 330px 46px 200px", gap: 10, alignItems: "center", padding: "8px 0", borderTop: "1px solid #EEF0F4", fontSize: 13 } },
+      l.length > 0 && l.map(r => e('div', { key: r.code, style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "100px minmax(0, 1fr) 70px 330px 46px 200px", gap: 10, alignItems: "center", padding: "8px 0", borderTop: "1px solid #EEF0F4", fontSize: 13 } },
         e('span', { style: { fontSize: 11.5, fontWeight: 600, color: "#5A6172" } }, NOM_DOM[r.domaine] || r.domaine),
         e('span', null, r.libelle, r.detail && e('span', { style: { color: "#6B7280", fontSize: 12 } }, " · " + r.detail),
           e('div', { style: { fontSize: 11.5, color: "#8A90A0" } }, Math.round((r.ratio || 0) * 100) + " % fait · " + r.points + " pts possibles (" + (r.attribution || "") + ")")),
@@ -741,7 +741,7 @@ function CompletudeFiche({ x, ref, liste, data, hotels, isMobile, setPage, admin
     const lignesR = Object.values(parRaison).sort((a, b2) => a.pts - b2.pts);
     const tranches = [["100 (rien à signaler)", m => m.note === 100, "#1E4FA8"], ["De 85 à 99", m => m.note >= 85 && m.note < 100, "#5B8DEF"], ["De 70 à 84", m => m.note >= 70 && m.note < 85, "#E0A030"], ["Sous 70", m => m.note < 70, "#C4532D"]];
     const bareme = [["Antivirus absent ou arrêté", -30], ["Système en fin de vie (dépassée)", -30], ["Mises à jour Windows en retard (en attente et rien installé depuis 30 j)", -20], ["Définitions antivirus pas à jour", -10], ["Logiciels à mettre à jour (Java, Chrome, Adobe…)", -10], ["Fin de vie dans moins de 3 mois", -10], ["Care Pack expiré", -10], ["Hors ligne depuis 3 jours ou plus", -5]];
-    return e('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "minmax(0, 1.1fr) minmax(0, 1fr)", gap: 22 } },
+    return e('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "minmax(0, 1.1fr) minmax(0, 1fr)", gap: 22 } },
       e('div', null,
         e('div', { style: { fontSize: 13, color: "#4A5060", lineHeight: 1.55, marginBottom: 10 } },
           "C'est la moyenne des notes des ", e('b', null, actives.length + " machines"), " vues par NinjaOne ces 8 derniers jours (postes, serveurs et hôtes). Chaque machine part de 100 et perd des points pour chaque problème. ",
@@ -841,7 +841,7 @@ function CompletudeFiche({ x, ref, liste, data, hotels, isMobile, setPage, admin
 
   const blocMachines = () => [
     // Trois scores avec tendance
-    e('div', { key: "scores", style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(3, minmax(0, 1fr))", gap: 14 } },
+    e('div', { key: "scores", style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "repeat(3, minmax(0, 1fr))", gap: 14 } },
       carteScore("Note moyenne des machines", moyM, " / 100", "machines", actives.length ? actives.length + " machines actives" + (inactives.length ? " · " + inactives.length + " hors calcul (non vues depuis 8 j)" : "") : "Machines pas encore lues dans NinjaOne"),
       carteScore("Complétude des infos", x.comp, " %", "completude", (ref && ref.comp != null && x.comp != null ? ((x.comp - ref.comp >= 0 ? "+" : "") + (x.comp - ref.comp) + " pts / moyenne des hôtels (" + ref.comp + " %) · ") : "") + resteC.length + " info(s) à compléter"),
       carteScore("Conformité", x.conf, " %", "conformite", x.conf == null ? "Pas assez d'informations pour mesurer" : "Objectif " + CPL_OBJECTIF_CONF + " % · " + resteF.length + " point(s) à corriger")),
@@ -852,7 +852,7 @@ function CompletudeFiche({ x, ref, liste, data, hotels, isMobile, setPage, admin
         e('button', { onClick: () => setDetailScore(""), "aria-label": "Fermer", style: { border: "none", background: "none", fontSize: 18, cursor: "pointer", color: "#5A6172" } }, "✕")),
       e('div', { key: "c" }, detailScore === "machines" ? panneauMachines() : detailScore === "completude" ? panneauReste(resteC, "comp") : panneauReste(resteF, "conf"))])),
     // Sources + règles
-    e('div', { key: "sources", style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "minmax(0, 1.2fr) minmax(0, 1fr)", gap: 14 } },
+    e('div', { key: "sources", style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "minmax(0, 1.2fr) minmax(0, 1fr)", gap: 14 } },
       carte([titre("Dernières mises à jour des données", e('button', { onClick: relireMachines, disabled: lecture === "…", style: { padding: "6px 12px", borderRadius: 8, border: "1px solid #1E4FA8", background: "white", color: "#1E4FA8", fontSize: 12.5, fontWeight: 600, cursor: "pointer" } }, lecture === "…" ? "Lecture NinjaOne…" : "⇣ Relire les machines NinjaOne")),
         lecture && lecture !== "…" && lecture !== "✅" && e('div', { key: "err", style: { fontSize: 12.5, color: "#A8401F", marginBottom: 6 } }, lecture),
         [["Machines NinjaOne (postes, serveurs, hôtes)", det && det.machMaj, 2], ["Détection antivirus (NinjaOne)", ad && ad.le, 7],
@@ -874,7 +874,7 @@ function CompletudeFiche({ x, ref, liste, data, hotels, isMobile, setPage, admin
       tuileAgent("win", "Windows à jour", pct(nbMaj, nonHotes.length), nbMaj + " / " + nonHotes.length + (nonHotes.length - nbMaj ? " · voir les " + (nonHotes.length - nbMaj) : "") + (nbRetard ? " · " + nbRetard + " en retard" : ""), "Inventaire serveurs", "inventaire"),
       tuileAgent("bkp", "Sauvegardes OK", pct(jobsOk, jobsN), jobsN ? jobsOk + " / " + jobsN + " jobs Veeam" : "aucun job Veeam", "Sauvegardes", "backups")),
     // Fin de vie, systèmes, problèmes
-    e('div', { key: "trois", style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(3, minmax(0, 1fr))", gap: 14, alignItems: "start" } },
+    e('div', { key: "trois", style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "repeat(3, minmax(0, 1fr))", gap: 14, alignItems: "start" } },
       carte([titre("Systèmes en fin de vie (ou dans moins de 3 mois)"),
         finVie.length === 0 ? e('div', { key: "v", style: { fontSize: 13, color: "#5A6172" } }, "Aucun.") :
         finVie.map(m => e('div', { key: m.ninja_id, style: { display: "flex", justifyContent: "space-between", gap: 10, fontSize: 13, padding: "5px 0", borderBottom: "1px solid #EEF0F4" } },
@@ -1012,7 +1012,7 @@ function CompletudeFiche({ x, ref, liste, data, hotels, isMobile, setPage, admin
     // Infos à saisir (n'existaient pas ailleurs dans le portail)
     e('div', { id: "cpl-saisie", style: { scrollMarginTop: 70 } }),
     e('div', { "data-noprint": "1" }, carte([titre("Informations à saisir pour cet hôtel", e('span', { style: { fontSize: 12, color: "#5A6172" } }, saisie0.maj_par ? "Mis à jour par " + saisie0.maj_par + (saisie0.maj_le ? " le " + new Date(saisie0.maj_le).toLocaleDateString("fr-FR") : "") : "")),
-      e('div', { key: "f", style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 12 } },
+      e('div', { key: "f", style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1fr 1fr", gap: 12 } },
         triEtat("Supervision RAID / matériel des hôtes", "supervision_raid", "En place", "Absente"),
         champ("Rétention Veeam / copie hors site", "retention_hors_site", "ex. 14 points, copie NAS + cloud"),
         champ("Console de l'éditeur antivirus (si autre que Sophos)", "av_console", "ex. console CrowdStrike du groupe, accès via …"),

@@ -84,7 +84,7 @@ function Page_docs_techniques(ctx) {
 
       showDocForm && React.createElement('div', { style: { background: "white", borderRadius: 10, border: `1px solid ${G}35`, padding: 18, marginBottom: 14 } },
         React.createElement('div', { style: { fontWeight: 500, fontSize: 13, color: "#1a1a3e", marginBottom: 12 } }, (editingDocId ? "Modifier la fiche — " : "Nouvelle fiche — ") + (hotels.find(h => h.id === docHotelId)?.name || "")),
-        React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 10, marginBottom: 10 } },
+        React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1fr 1fr", gap: 10, marginBottom: 10 } },
           React.createElement('div', null,
             React.createElement('label', { style: labelD }, "Titre *"),
             React.createElement('input', { value: docForm.titre, onChange: e => setDocForm({ ...docForm, titre: e.target.value }), placeholder: "ex : Baie de brassage RDC", style: inputD })
@@ -161,7 +161,7 @@ function Page_docs_techniques(ctx) {
       docsLoading && React.createElement('div', { style: { padding: 20, color: "#999", fontSize: 13 } }, "Chargement..."),
       !docsLoading && docs.length === 0 && !showDocForm && React.createElement('div', { style: { background: "white", borderRadius: 10, border: "1px solid #E8E8F0", padding: 28, textAlign: "center", color: "#999", fontSize: 13 } }, "Aucune fiche technique pour cet hôtel. Créez-en une !"),
 
-      React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(auto-fill,minmax(300px,1fr))", gap: 14 } },
+      React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "repeat(auto-fill,minmax(300px,1fr))", gap: 14 } },
         visibles.map(d => {
           const fl = docFiles[d.id] || [];
           const imgs = fl.filter(f => isImageFile(f.file_name));

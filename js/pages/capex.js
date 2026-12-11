@@ -273,7 +273,7 @@ function Page_capex(ctx) {
           React.createElement('div', { style: { fontSize: 16, fontWeight: 600, color: "#1a1a3e", marginBottom: 6 } }, cxModal === "new" ? "Nouvelle ligne CAPEX" : "Modifier la ligne CAPEX"),
           cxModal !== "new" && cxModal.auto_cle && React.createElement('div', { style: { background: "#EBF4FF", color: "#2B6CB0", borderRadius: 7, padding: "8px 10px", fontSize: 11.5, lineHeight: 1.5, marginBottom: 6 } },
             "🤖 Ligne automatique (inventaire NinjaOne) : la quantité, le montant, la description et la liste des machines sont recalculés chaque mois. Le statut, l'année, la priorité et le commentaire sont conservés."),
-          React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "2fr 1fr 1fr", gap: 10 } },
+          React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "2fr 1fr 1fr", gap: 10 } },
             React.createElement('div', null, React.createElement('label', { style: lblS }, "Établissement *"),
               React.createElement('select', { value: f.hotel_id, onChange: e => setF("hotel_id", e.target.value), style: inpS },
                 hotelsCx.slice().sort((a, b) => String(a.name).localeCompare(String(b.name), "fr")).map(h => React.createElement('option', { key: h.id, value: h.id }, h.name)))),
@@ -283,7 +283,7 @@ function Page_capex(ctx) {
               React.createElement('select', { value: f.trimestre, onChange: e => setF("trimestre", e.target.value), style: inpS },
                 ["", "T1", "T2", "T3", "T4"].map(x => React.createElement('option', { key: x, value: x }, x || "—"))))
           ),
-          React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 2fr", gap: 10 } },
+          React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1fr 2fr", gap: 10 } },
             React.createElement('div', null, React.createElement('label', { style: lblS }, "Catégorie"),
               React.createElement('select', { value: f.categorie, onChange: e => setF("categorie", e.target.value), style: inpS }, CAPEX_CATS.map(x => React.createElement('option', { key: x, value: x }, x)))),
             React.createElement('div', null, React.createElement('label', { style: lblS }, "Équipement / projet *"),

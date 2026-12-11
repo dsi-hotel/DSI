@@ -3215,7 +3215,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
         sec.push(React.createElement('select', { key: "c", value: a.cibleSam, onChange: e => setA("cibleSam", e.target.value), style: { ...champ, marginBottom: 10, borderColor: a.cibleSam ? "#D5DCE8" : "#F0B429" } },
           React.createElement('option', { value: "" }, cibles.length ? "— Choisir le compte —" : "Aucun compte trouvé"),
           cibles.map(c => React.createElement('option', { key: c.sam, value: c.sam, disabled: !!c.protege }, (c.nom || c.sam) + " — " + c.sam + (c.actif === false ? " · désactivé" : "") + (c.connecte ? " · session ouverte" : "") + (c.derniereConnexion ? " · dernière connexion " + c.derniereConnexion : "") + (c.admin ? " · administrateur (refusé)" : c.protege ? " · système" : "")))));
-        sec.push(React.createElement('div', { key: "nl", style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1.4fr", gap: 8, marginBottom: 10 } },
+        sec.push(React.createElement('div', { key: "nl", style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1fr 1.4fr", gap: 8, marginBottom: 10 } },
           React.createElement('div', null, React.createElement('label', { style: lbl }, "Nouveau nom du compte"), React.createElement('div', { style: { display: "flex", alignItems: "center", gap: 4 } },
             React.createElement('span', { style: { fontSize: 12.5, color: "#555" } }, posteNom + "\\"), React.createElement('input', { value: a.sam, maxLength: 20, onChange: e => setA("sam", e.target.value.replace(/\s/g, "")), style: champ }))),
           React.createElement('div', null, React.createElement('label', { style: lbl }, "Nom complet affiché"), React.createElement('input', { value: a.nomAffiche, onChange: e => setA("nomAffiche", e.target.value), style: champ }))));
@@ -3308,9 +3308,9 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
       sectionMail.push(note("Compte trouvé : " + (d.ancienCompte.nom || "") + " (" + d.ancienCompte.upn + ")" + (d.ancienCompte.synchro ? " · 🔄 synchronisé : renommé par l'AD" : "") + (d.ancienCompte.actif ? "" : " · bloqué"), "#256029", "#EAF6EC", "m-c"));
     }
     if (a) {
-      sectionMail.push(React.createElement('div', { key: "nid", style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr 1.3fr", gap: 8, marginBottom: 10 } },
+      sectionMail.push(React.createElement('div', { key: "nid", style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1fr 1fr 1.3fr", gap: 8, marginBottom: 10 } },
         ...[["prenom", "Prénom"], ["nom", "Nom"], ["nomAffiche", "Nom affiché"]].map(([kk, l]) => React.createElement('div', { key: kk }, React.createElement('label', { style: lbl }, l), React.createElement('input', { value: a[kk], onChange: e => setA(kk, e.target.value), style: champ })))));
-      sectionMail.push(React.createElement('div', { key: "nid2", style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1.4fr 1fr", gap: 8, marginBottom: 10 } },
+      sectionMail.push(React.createElement('div', { key: "nid2", style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1.4fr 1fr", gap: 8, marginBottom: 10 } },
         React.createElement('div', null, React.createElement('label', { style: lbl }, "Nouvelle adresse mail"), React.createElement('input', { value: a.mail, onChange: e => setA("mail", e.target.value.trim()), placeholder: "prenom.nom@domaine", style: champ })),
         React.createElement('div', null, React.createElement('label', { style: lbl }, "Poste"), React.createElement('input', { value: a.poste, onChange: e => setA("poste", e.target.value), style: champ }))));
     }
@@ -3450,7 +3450,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
             (lecture.suffixes || []).map(s => React.createElement('option', { key: s, value: String(s).toLowerCase() }, s)))
         ));
         // Identité (si pas de boîte mail : sinon on reprend celle de la boîte)
-        if (!(mailVisible && mailFaire)) sectionAd.push(React.createElement('div', { key: "ident", style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr 1.3fr 1.3fr", gap: 8, marginBottom: 10 } },
+        if (!(mailVisible && mailFaire)) sectionAd.push(React.createElement('div', { key: "ident", style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1fr 1fr 1.3fr 1.3fr", gap: 8, marginBottom: 10 } },
           ...[["prenom", "Prénom"], ["nom", "Nom"], ["nomAffiche", "Nom affiché"], ["poste", "Poste"]].map(([k, l]) => React.createElement('div', { key: k }, React.createElement('label', { style: lbl }, l), React.createElement('input', { value: a[k], onChange: e => setA(k, e.target.value), style: champ })))));
         // OU
         sectionAd.push(React.createElement('label', { key: "lou", style: lbl }, "Unité d'organisation (OU)"));
@@ -3519,12 +3519,12 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
         ),
         React.createElement('div', { key: "vf", style: { fontSize: 11.5, marginBottom: 10, color: verifOk ? "#256029" : (verifCourante && verifCourante.disponible === false ? "#C53030" : "#8A6D1F") } },
           verifCourante && !verifCourante.loading ? (verifCourante.disponible === true ? "✓ " + adresse + " est libre" : "✗ " + (verifCourante.conflit || "Adresse indisponible")) : (verifCourante ? "Vérification…" : "Cliquez sur « Vérifier » pour contrôler que l'adresse est libre.")),
-        React.createElement('div', { key: "id1", style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr 1.3fr", gap: 8, marginBottom: 10 } },
+        React.createElement('div', { key: "id1", style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1fr 1fr 1.3fr", gap: 8, marginBottom: 10 } },
           React.createElement('div', null, React.createElement('label', { style: lbl }, "Prénom"), React.createElement('input', { value: f.prenom, onChange: e => setF("prenom", e.target.value), style: champ })),
           React.createElement('div', null, React.createElement('label', { style: lbl }, "Nom"), React.createElement('input', { value: f.nom, onChange: e => setF("nom", e.target.value), style: champ })),
           React.createElement('div', null, React.createElement('label', { style: lbl }, "Nom affiché"), React.createElement('input', { value: f.nomAffiche, onChange: e => setF("nomAffiche", e.target.value), style: champ }))
         ),
-        React.createElement('div', { key: "id2", style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr 1fr", gap: 8, marginBottom: 10 } },
+        React.createElement('div', { key: "id2", style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1fr 1fr 1fr", gap: 8, marginBottom: 10 } },
           React.createElement('div', null, React.createElement('label', { style: lbl }, "Poste"), React.createElement('input', { value: f.poste, onChange: e => setF("poste", e.target.value), style: champ })),
           React.createElement('div', null, React.createElement('label', { style: lbl }, "Service (facultatif)"), React.createElement('input', { value: f.service, onChange: e => setF("service", e.target.value), placeholder: "Réception, Direction…", style: champ })),
           React.createElement('div', null, React.createElement('label', { style: lbl }, "Téléphone MFA (SMS)"), React.createElement('input', { value: f.telMfa, onChange: e => setF("telMfa", e.target.value), onBlur: () => { const n = telFormatMicrosoft(f.telMfa); if (n) setF("telMfa", n); }, placeholder: "+33 612345678", style: { ...champ, borderColor: telFormatMicrosoft(f.telMfa) ? "#D5DCE8" : "#F0B429" } }))
@@ -8591,7 +8591,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
           React.createElement('div', { style: { color: "white", fontSize: 18, fontWeight: 600, marginTop: 14 } }, "Bonjour" + (profile && profile.full_name ? " " + String(profile.full_name).split(/\s+/)[0] : "")),
           React.createElement('div', { style: { color: "rgba(255,255,255,.5)", fontSize: 13, marginTop: 4 } }, "Choisissez l'établissement à consulter")
         ),
-        React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(auto-fill,minmax(220px,1fr))", gap: 14 } },
+        React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "repeat(auto-fill,minmax(220px,1fr))", gap: 14 } },
           mesHotels.map(h => React.createElement('button', { key: h.id, onClick: () => changerHotelActif(h.id), disabled: hotelSwitchBusy,
               style: { background: "rgba(255,255,255,.05)", border: "1px solid " + (h.id === profile?.hotel_id ? G : G + "30"), borderRadius: 14, padding: "20px 16px", cursor: hotelSwitchBusy ? "wait" : "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: 12, opacity: hotelSwitchBusy ? 0.6 : 1 } },
             React.createElement('div', { style: { background: "white", borderRadius: 10, width: "100%", height: 74, display: "flex", alignItems: "center", justifyContent: "center", padding: 8, boxSizing: "border-box" } },

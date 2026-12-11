@@ -137,7 +137,7 @@ function Page_inventaire(ctx) {
             React.createElement('span', { style: { minWidth: 26, textAlign: "center", padding: "4px 10px", borderRadius: 20, fontSize: 13, fontWeight: 700, color: c, background: bg } }, items.length)),
           items.length === 0 && React.createElement('div', { style: { padding: "14px 16px", fontSize: 13, color: "#2F855A" } }, "✓ Rien à signaler"),
           vus.map(x => React.createElement('div', { key: x.key, onClick: () => invChoisirHotel(x.hotelId),
-              style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1.3fr 1fr 0.9fr", gap: isMobile ? 2 : 10, padding: "9px 16px", borderTop: "1px solid #F2F4F7", fontSize: 13, alignItems: "center", cursor: "pointer" },
+              style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1.3fr 1fr 0.9fr", gap: isMobile ? 2 : 10, padding: "9px 16px", borderTop: "1px solid #F2F4F7", fontSize: 13, alignItems: "center", cursor: "pointer" },
               onMouseEnter: ev => ev.currentTarget.style.background = "#FAFAFD", onMouseLeave: ev => ev.currentTarget.style.background = "white" },
             React.createElement('span', { style: { fontWeight: 600, color: "#1a1a3e" } }, x.hotel),
             React.createElement('span', { style: { fontFamily: "monospace", fontSize: 12, color: "#344054" } }, x.serveur),
@@ -146,7 +146,7 @@ function Page_inventaire(ctx) {
             ouvert ? "Réduire" : "Voir les " + items.length + " →"));
       };
       return React.createElement('div', { style: { display: "flex", flexDirection: "column", gap: 14 } },
-        React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(2, minmax(0, 1fr))", gap: 14, alignItems: "start" } },
+        React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "repeat(2, minmax(0, 1fr))", gap: 14, alignItems: "start" } },
           groupe("cp", "Care Pack expirés", "Renouveler ou remplacer le matériel", cpExp, "#B42318", "#FEE4E2"),
           groupe("maj", "Mises à jour en retard", "Machines marquées « pas à jour »", maj, "#B54708", "#FEF0C7"),
           groupe("cp90", "Care Pack bientôt échus", "Moins de 90 jours", cp90, "#B54708", "#FEF0C7"),
@@ -257,7 +257,7 @@ function Page_inventaire(ctx) {
               React.createElement('span', { style: { fontSize: 12, fontWeight: 500, color: "#475467", display: "inline-flex", alignItems: "center", gap: 5, marginLeft: 8 } },
                 pastille(VERT), "OK", React.createElement('span', { style: { width: 6 } }), pastille(ROUGE), "À corriger", React.createElement('span', { style: { width: 6 } }), pastille(GRIS), "Inconnu")),
             React.createElement('button', { onClick: () => setInvDetail(!invDetail), style: btnC(false) }, invDetail ? "Masquer le détail" : "Afficher le détail et modifier")),
-          React.createElement('div', { style: { ...carte, padding: "14px 16px", display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(2, minmax(0, 1fr))", gap: 18 } },
+          React.createElement('div', { style: { ...carte, padding: "14px 16px", display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "repeat(2, minmax(0, 1fr))", gap: 18 } },
             tops.map(t => blocHote(t, enfants(t.id).sort((a, b) => (a.ordre || 0) - (b.ordre || 0)))),
             orphelines.length > 0 && blocHote(null, orphelines))));
     };
@@ -326,7 +326,7 @@ function Page_inventaire(ctx) {
                     React.createElement('span', { style: { fontWeight: 600, color: "#1a1a3e" } }, r.hotel),
                     IND.map(i => React.createElement('span', { key: i.k, style: { textAlign: isMobile ? "left" : "center" } }, isMobile && i.n(r) ? i.n(r) + " " + i.l : isMobile ? null : pastilleN(i.n(r), i))),
                     React.createElement('span', { style: { color: "#667085", fontSize: 12, textAlign: "right" } }, ouvert ? "▲" : "▼")),
-                  ouvert && React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(5, minmax(0, 1fr))", gap: 14, padding: "12px 18px 16px", background: "#FAFBFD", borderBottom: "1px solid #E4E7EC", fontSize: 12.5, lineHeight: 1.6 } },
+                  ouvert && React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "repeat(5, minmax(0, 1fr))", gap: 14, padding: "12px 18px 16px", background: "#FAFBFD", borderBottom: "1px solid #E4E7EC", fontSize: 12.5, lineHeight: 1.6 } },
                     bloc("Doublons possibles", "#B42318", r.doublons || []),
                     bloc("Ajoutées", "#067647", r.ajoutes),
                     bloc("Mises à jour", "#1a1a3e", r.mis_a_jour.map(m => m.nom).concat((r.rapprochements || []).map(x => "rapprochée : " + x))),

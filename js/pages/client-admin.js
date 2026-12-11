@@ -71,7 +71,7 @@ function Page_client_admin(ctx) {
             );
           })()
         ),
-        React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 10, marginBottom: 10 } },
+        React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1fr 1fr", gap: 10, marginBottom: 10 } },
           React.createElement('div', null,
             React.createElement('label', { style: { display: "block", fontSize: 11, fontWeight: 500, color: "#555", marginBottom: 4 } }, "Nom de l'hôtel *"),
             React.createElement('input', { value: clientForm.name, onChange: e => setClientForm({ ...clientForm, name: e.target.value }), placeholder: "ex: Hôtel Le Grand Paris", style: { width: "100%", padding: "8px 10px", border: "1px solid #DDD", borderRadius: 6, fontSize: 12 } })
@@ -81,7 +81,7 @@ function Page_client_admin(ctx) {
             React.createElement('input', { value: clientForm.city, onChange: e => setClientForm({ ...clientForm, city: e.target.value }), placeholder: "ex: Paris 8ème", style: { width: "100%", padding: "8px 10px", border: "1px solid #DDD", borderRadius: 6, fontSize: 12 } })
           )
         ),
-        React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 10, marginBottom: 10 } },
+        React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1fr 1fr", gap: 10, marginBottom: 10 } },
           React.createElement('div', null,
             React.createElement('label', { style: { display: "block", fontSize: 11, fontWeight: 500, color: "#555", marginBottom: 4 } }, "Étoiles"),
             React.createElement('select', { value: clientForm.stars, onChange: e => setClientForm({ ...clientForm, stars: parseInt(e.target.value, 10) }), style: { width: "100%", padding: "8px 10px", border: "1px solid #DDD", borderRadius: 6, fontSize: 12 } },
@@ -136,7 +136,7 @@ function Page_client_admin(ctx) {
             { role: "Finance", nom: "finNom", prenom: "finPrenom", email: "finEmail", tel: "finTel" },
           ].map((c, i) => React.createElement('div', { key: i, style: { marginBottom: i < 3 ? 10 : 0 } },
             React.createElement('div', { style: { fontSize: 10.5, fontWeight: 600, color: "#888", marginBottom: 4 } }, c.role),
-            React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr 1.4fr 1fr", gap: 8 } },
+            React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1fr 1fr 1.4fr 1fr", gap: 8 } },
               React.createElement('input', { value: clientForm[c.prenom], onChange: e => setClientForm({ ...clientForm, [c.prenom]: e.target.value }), placeholder: "Prénom", style: { width: "100%", padding: "7px 9px", border: "1px solid #DDD", borderRadius: 6, fontSize: 12, boxSizing: "border-box" } }),
               React.createElement('input', { value: clientForm[c.nom], onChange: e => setClientForm({ ...clientForm, [c.nom]: e.target.value }), placeholder: "Nom", style: { width: "100%", padding: "7px 9px", border: "1px solid #DDD", borderRadius: 6, fontSize: 12, boxSizing: "border-box" } }),
               React.createElement('input', { value: clientForm[c.email], onChange: e => setClientForm({ ...clientForm, [c.email]: e.target.value }), placeholder: "Email", type: "email", style: { width: "100%", padding: "7px 9px", border: "1px solid #DDD", borderRadius: 6, fontSize: 12, boxSizing: "border-box" } }),
@@ -148,7 +148,7 @@ function Page_client_admin(ctx) {
         React.createElement('div', { style: { marginBottom: 10, background: "#F8F8FC", border: "1px solid #E8E8F0", borderRadius: 8, padding: 12 } },
           React.createElement('div', { style: { fontSize: 11, fontWeight: 600, color: "#555", marginBottom: 8 } }, "📍 Adresse"),
           React.createElement('input', { value: clientForm.adrRue, onChange: e => setClientForm({ ...clientForm, adrRue: e.target.value }), placeholder: "Rue et numéro", style: { width: "100%", padding: "7px 9px", border: "1px solid #DDD", borderRadius: 6, fontSize: 12, boxSizing: "border-box", marginBottom: 8 } }),
-          React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "0.8fr 1.4fr 1fr", gap: 8 } },
+          React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "0.8fr 1.4fr 1fr", gap: 8 } },
             React.createElement('input', { value: clientForm.adrCp, onChange: e => setClientForm({ ...clientForm, adrCp: e.target.value }), placeholder: "Code postal", style: { width: "100%", padding: "7px 9px", border: "1px solid #DDD", borderRadius: 6, fontSize: 12, boxSizing: "border-box" } }),
             React.createElement('input', { value: clientForm.adrVille, onChange: e => setClientForm({ ...clientForm, adrVille: e.target.value }), placeholder: "Ville", style: { width: "100%", padding: "7px 9px", border: "1px solid #DDD", borderRadius: 6, fontSize: 12, boxSizing: "border-box" } }),
             React.createElement('input', { value: clientForm.adrPays, onChange: e => setClientForm({ ...clientForm, adrPays: e.target.value }), placeholder: "Pays", style: { width: "100%", padding: "7px 9px", border: "1px solid #DDD", borderRadius: 6, fontSize: 12, boxSizing: "border-box" } })
@@ -173,7 +173,7 @@ function Page_client_admin(ctx) {
             ))
           )
         ),
-        !editingClientId && React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 10, marginBottom: 10 } },
+        !editingClientId && React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1fr 1fr", gap: 10, marginBottom: 10 } },
           React.createElement('div', null,
             React.createElement('label', { style: { display: "block", fontSize: 11, fontWeight: 500, color: "#555", marginBottom: 4 } }, "Email compte administrateur *"),
             React.createElement('input', { value: clientForm.email, onChange: e => setClientForm({ ...clientForm, email: e.target.value }), placeholder: "admin@hotel.com", style: { width: "100%", padding: "8px 10px", border: "1px solid #DDD", borderRadius: 6, fontSize: 12 } })
@@ -185,7 +185,7 @@ function Page_client_admin(ctx) {
         ),
         !editingClientId && React.createElement('div', { style: { background: "#F8F8FC", border: "1px solid #E8E8F0", borderRadius: 8, padding: 12, marginBottom: 10 } },
           React.createElement('div', { style: { fontSize: 11, fontWeight: 500, color: "#555", marginBottom: 8 } }, "👤 Compte standard (optionnel) — procédures, tickets et doc. technique, sans le suivi des dossiers"),
-          React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 10 } },
+          React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1fr 1fr", gap: 10 } },
             React.createElement('div', null,
               React.createElement('label', { style: { display: "block", fontSize: 11, fontWeight: 500, color: "#555", marginBottom: 4 } }, "Email compte standard"),
               React.createElement('input', { value: clientForm.stdEmail, onChange: e => setClientForm({ ...clientForm, stdEmail: e.target.value }), placeholder: "standard@hotel.com", style: { width: "100%", padding: "8px 10px", border: "1px solid #DDD", borderRadius: 6, fontSize: 12, boxSizing: "border-box" } })
@@ -265,7 +265,7 @@ function Page_client_admin(ctx) {
         )
       ),
       hotelsLoading && React.createElement('div', { style: { padding: 20, color: "#999", fontSize: 13 } }, "Chargement des clients..."),
-      React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(auto-fill,minmax(260px,1fr))", gap: 14 } },
+      React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "repeat(auto-fill,minmax(260px,1fr))", gap: 14 } },
         hotels.filter(h => {
           const q = clientSearch.trim().toLowerCase();
           if (!q) return true;

@@ -283,7 +283,7 @@ function Page_rapports(ctx) {
             React.createElement('button', { onClick: submitRapForm, disabled: savingRap, style: { padding: "8px 18px", background: G, border: "none", color: "#111", borderRadius: 7, fontSize: 12, fontWeight: 600, cursor: savingRap ? "default" : "pointer", opacity: savingRap ? 0.6 : 1 } }, savingRap ? "Enregistrement…" : (rapModal === "new" ? "Créer le rapport" : "Enregistrer"))
           ),
 
-          React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 12, marginBottom: 12 } },
+          React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1fr 1fr", gap: 12, marginBottom: 12 } },
             React.createElement('div', null,
               React.createElement('label', { style: lbl }, "Date d'intervention"),
               React.createElement('input', { type: "date", value: rapForm.date_intervention, onChange: e => setRapForm({ ...rapForm, date_intervention: e.target.value }), style: inp })
@@ -322,7 +322,7 @@ function Page_rapports(ctx) {
                   React.createElement('textarea', { value: l.description, onChange: e => setLigne(i, "description", e.target.value), placeholder: "Description de la demande", rows: 2, style: { ...inp, resize: "vertical", flex: 1 } }),
                   rapLignes.length > 1 && React.createElement('button', { onClick: () => removeLigne(i), title: "Retirer", style: { background: "none", border: "none", color: "#E53E3E", cursor: "pointer", fontSize: 16, padding: "4px 2px" } }, "✕")
                 ),
-                React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr 1fr", gap: 8, marginTop: 8 } },
+                React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1fr 1fr 1fr", gap: 8, marginTop: 8 } },
                   React.createElement('input', { value: l.demandeur, onChange: e => setLigne(i, "demandeur", e.target.value), placeholder: "Demandé par…", style: { ...inp, fontSize: 12 } }),
                   React.createElement('select', { value: l.service, onChange: e => setLigne(i, "service", e.target.value), style: { ...inp, fontSize: 12 } },
                     React.createElement('option', { value: "" }, "Service…"),

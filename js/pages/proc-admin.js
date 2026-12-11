@@ -60,7 +60,7 @@ function Page_proc_admin(ctx) {
       ),
       showProcForm && React.createElement('div', { style: { background: "white", borderRadius: 10, border: `1px solid ${G}35`, padding: 18, marginBottom: 14 } },
         React.createElement('div', { style: { fontWeight: 500, fontSize: 13, color: "#1a1a3e", marginBottom: 12 } }, (editingId ? "Modifier — " : "Nouvelle procédure — ") + (hotels.find(h => h.id === editCid)?.name || "")),
-        React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 10, marginBottom: 10 } },
+        React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1fr 1fr", gap: 10, marginBottom: 10 } },
           React.createElement('div', null,
             React.createElement('label', { style: { display: "block", fontSize: 11, fontWeight: 500, color: "#555", marginBottom: 4 } }, "Titre"),
             React.createElement('input', { value: procForm.title, onChange: e => setProcForm({ ...procForm, title: e.target.value }), placeholder: "Titre de la procédure", style: { width: "100%", padding: "8px 10px", border: "1px solid #DDD", borderRadius: 6, fontSize: 12 } })
@@ -89,7 +89,7 @@ function Page_proc_admin(ctx) {
               "Tous les établissements"
             )
           ),
-          React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 6, maxHeight: 190, overflowY: "auto", border: "1px solid #E8E8F0", borderRadius: 8, padding: 10, background: "#FBFBFE" } },
+          React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1fr 1fr", gap: 6, maxHeight: 190, overflowY: "auto", border: "1px solid #E8E8F0", borderRadius: 8, padding: 10, background: "#FBFBFE" } },
             hotels.map(h => {
               const checked = procFormHotels.includes(h.id);
               return React.createElement('label', { key: h.id, style: { display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "#333", cursor: "pointer", padding: "4px 6px", borderRadius: 6, background: checked ? G + "14" : "transparent" } },

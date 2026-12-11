@@ -160,7 +160,7 @@ function Page_accueil(ctx) {
           )
         ),
         // Quatre domaines
-        React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(2, minmax(0, 1fr))", gap: 14, marginBottom: 22 } },
+        React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "repeat(2, minmax(0, 1fr))", gap: 14, marginBottom: 22 } },
           panneau("Support", "🎫", nivSupport,
             [chiffre(ouverts.length, "ouverts", 0), chiffre(enRetard.length, "en retard > 4 h", 2), chiffre(nonAssignes.length, "non assigné" + (nonAssignes.length > 1 ? "s" : ""), 1)],
             lignesSupport, "Aucun ticket en retard", "Ouvrir les tickets", "tickets-admin"),

@@ -258,7 +258,7 @@ function AuditSecurite({ hotels, isAdmin, myHotelId, mesHotels, setPage, isMobil
           nb("info") > 0 && hc('button', { onClick: () => setOuverts(o => ({ ...o, [cleInfo]: !o[cleInfo] })), style: { fontSize: 12, border: "1px solid #D3E4F8", background: "#F3F8FE", color: "#2B6CB0", borderRadius: 7, padding: "5px 11px", cursor: "pointer" } }, (ouverts[cleInfo] ? "▾ " : "▸ ") + "Pour information (" + nb("info") + ")"),
           oks.length > 0 && hc('button', { onClick: () => setOuverts(o => ({ ...o, [cleOk]: !o[cleOk] })), style: { fontSize: 12, border: "1px solid #CDEBD8", background: "#EAF7EF", color: "#2F855A", borderRadius: 7, padding: "5px 11px", cursor: "pointer" } }, (ouverts[cleOk] ? "▾ " : "▸ ") + "Ce qui est conforme (" + oks.length + ")")),
         ouverts[cleInfo] && hc('div', { style: { marginTop: 10 } }, pts.filter(x => x.n === "info").map((x, i) => pointCarte(x, GROUPES[2], titre + "info" + i))),
-        ouverts[cleOk] && hc('div', { style: { marginTop: 10, display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: "4px 16px" } },
+        ouverts[cleOk] && hc('div', { style: { marginTop: 10, display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1fr 1fr", gap: "4px 16px" } },
           oks.map((x, i) => hc('div', { key: i, style: { fontSize: 12.5, color: "#2F855A", padding: "3px 0" } }, "✓ " + x.t)))));
   };
   const vueSynthese = () => {
@@ -314,7 +314,7 @@ function AuditSecurite({ hotels, isAdmin, myHotelId, mesHotels, setPage, isMobil
     const ligneStrat = (l, v) => hc('div', { style: { display: "flex", justifyContent: "space-between", gap: 10, fontSize: 12.5, padding: "5px 0", borderBottom: "1px solid #F3F3F7" } }, hc('span', { style: { color: "#666" } }, l), hc('b', null, v));
     return hc('div', null,
       etatLigne(lignes.ad, "Active Directory"),
-      hc('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 16 } },
+      hc('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1fr 1fr", gap: 16 } },
         carte("Domaine", null,
           ligneStrat("Domaine", ad.domaine + " (" + ad.netbios + ")"),
           ligneStrat("Niveau fonctionnel domaine / forêt", (ad.niveauDomaine || "?") + " / " + (ad.niveauForet || "?")),

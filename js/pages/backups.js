@@ -49,7 +49,7 @@ function Page_backups(ctx) {
         ligne.licence_info && React.createElement('span', { style: { fontWeight: 400, opacity: .8 } }, "· " + ligne.licence_info));
     };
     const pastille = (c) => { const m = bkMetaCheck(c); return React.createElement('span', { style: { fontSize: 10.5, fontWeight: 600, color: m.color, background: m.bg, padding: "1px 7px", borderRadius: 10, whiteSpace: "nowrap" } }, m.label); };
-    const ligneCmp = (gauche, droite, fond, note) => React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: isMobile ? 2 : 12, padding: "7px 16px", borderBottom: "1px solid #F3F3F8", background: fond || "white", fontSize: 12 } },
+    const ligneCmp = (gauche, droite, fond, note) => React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1fr 1fr", gap: isMobile ? 2 : 12, padding: "7px 16px", borderBottom: "1px solid #F3F3F8", background: fond || "white", fontSize: 12 } },
       React.createElement('div', { style: { display: "flex", alignItems: "center", gap: 8, minWidth: 0 } }, gauche ? [React.createElement('span', { key: "n", style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "#333" } }, gauche.name), React.createElement('span', { key: "p" }, pastille(gauche))] : React.createElement('span', { style: { color: "#C05621", fontStyle: "italic" } }, note || "—")),
       React.createElement('div', { style: { display: "flex", alignItems: "center", gap: 8, minWidth: 0 } }, droite ? [React.createElement('span', { key: "n", style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "#333" } }, droite.name), React.createElement('span', { key: "p" }, pastille(droite)), React.createElement('span', { key: "d", style: { fontSize: 10.5, color: "#AAA", whiteSpace: "nowrap" } }, fmtDateHeureFr2(droite.updatedIso))] : React.createElement('span', { style: { color: "#C05621", fontStyle: "italic" } }, note || "—")));
     const rendreComparaison = () => {
@@ -72,7 +72,7 @@ function Page_backups(ctx) {
                 React.createElement('span', { style: { fontSize: 11, fontWeight: 700, color: h.etat.c, background: h.etat.bg, padding: "3px 10px", borderRadius: 20 } }, h.etat.l),
                 React.createElement('span', { style: { fontSize: 12, color: "#AAA" } }, ouvert ? "▲" : "▼")),
               ouvert && React.createElement('div', { style: { borderTop: "1px solid #EEE" } },
-                React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 12, padding: "6px 16px", background: "#FAFAFC", fontSize: 10.5, fontWeight: 700, color: "#888", textTransform: "uppercase" } },
+                React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1fr 1fr", gap: 12, padding: "6px 16px", background: "#FAFAFC", fontSize: 10.5, fontWeight: 700, color: "#888", textTransform: "uppercase" } },
                   React.createElement('div', null, "CheckCentral (ancien)"), !isMobile && React.createElement('div', null, "Veeam direct (nouveau)")),
                 h.paires.map((p, i) => ligneCmp(p.cc, p.vd, h.ecarts.includes(p) ? "#FFF5EB" : null)).concat(
                   h.ccSeuls.map((c, i) => ligneCmp(c, null, "#FFFAF0", h.vd.length ? "⚠ Aucun job Veeam correspondant reçu" : "Hôtel non encore branché sur backup@")),

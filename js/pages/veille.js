@@ -28,11 +28,11 @@ function veilleOnglets(ctx) {
     ["sophos", "🔒 Antivirus", soHautes > 0 ? pastille(soHautes, "#D63B3B") : soOuv > 0 ? pastille(soOuv, "#DD6B20") : null],
     ["m365", "🛡️ Microsoft 365", msOuv > 0 ? pastille(msOuv, "#D63B3B") : msErr > 0 ? pastille("⚠ " + msErr, "#DD6B20") : null],
   ];
-  return e('div', { style: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginBottom: 16, borderBottom: "1px solid #E2E4EE" } },
+  return e('div', { className: "dsi-onglets", style: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginBottom: 16, borderBottom: "1px solid #E2E4EE" } },
     ong.map(([p, l, b]) => e('button', { key: p, onClick: () => go(p),
       style: { border: 0, background: "none", fontSize: 14, fontWeight: 600, color: page === p ? "#1a1a3e" : "#6B7090", padding: "10px 14px", cursor: "pointer", borderBottom: "3px solid " + (page === p ? G : "transparent"), marginBottom: -1, display: "flex", alignItems: "center", gap: 7, fontFamily: "inherit" } },
       l, b)),
-    e('span', { style: { marginLeft: "auto", fontSize: 12, color: "#777" } },
+    e('span', { className: "dsi-onglets-info", style: { marginLeft: "auto", fontSize: 12, color: "#777" } },
       "À traiter : ", e('b', null, (veilleNbUrgent || 0) + " faille" + (veilleNbUrgent > 1 ? "s" : "") + " urgente" + (veilleNbUrgent > 1 ? "s" : "")),
       " · ", e('b', null, soHautes + " alerte" + (soHautes > 1 ? "s" : "") + " Sophos haute" + (soHautes > 1 ? "s" : "")),
       " · " + msOuv + " alerte" + (msOuv > 1 ? "s" : "") + " Microsoft · " + msErr + " tenant" + (msErr > 1 ? "s" : "") + " en erreur"));
@@ -188,7 +188,7 @@ function VeilleSecurite({ hotels, isMobile, profile, adminFromName, setVeilleNbU
   };
 
   // ---------- Blocs ----------
-  const blocUne = une && e('article', { style: { ...carte, display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1.15fr", marginBottom: 22 } },
+  const blocUne = une && e('article', { style: { ...carte, display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1fr 1.15fr", marginBottom: 22 } },
     e('div', { style: { minHeight: isMobile ? 120 : 220, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 60, position: "relative", background: couverture(une) } }, tag(une.urgent, VEI_URG[une.urgent] || "#C53030"), "⚠️"),
     e('div', { style: { padding: "16px 20px", display: "flex", flexDirection: "column" } },
       meta(une, "À la une"),
@@ -228,7 +228,7 @@ function VeilleSecurite({ hotels, isMobile, profile, adminFromName, setVeilleNbU
           : btn("⬇ Installer", () => setModal({ type: "installer", objet: nom, cible: typeMaj, ms }), { or: true })), true));
   }
 
-  const blocCartes = cartes.length ? e('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(2,minmax(0,1fr))", gap: 16, marginBottom: 22 } },
+  const blocCartes = cartes.length ? e('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "repeat(2,minmax(0,1fr))", gap: 16, marginBottom: 22 } },
     cartes.map(a => e('article', { key: a.id, style: { ...carte, display: "flex", flexDirection: "column", opacity: a.traite_le ? .6 : 1 } },
       e('div', { style: { minHeight: 96, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 36, position: "relative", background: couverture(a) } },
         tag(a.urgent || ((a.cats || []).includes("maj") ? "MISE À JOUR" : (a.cats || []).some(c => c === "hotel" || c === "plateformes") ? "PIRATAGE" : "FAILLE"), a.urgent ? (VEI_URG[a.urgent] || "#C53030") : (a.cats || []).includes("maj") ? "#B7791F" : "#2B6CB0"), emoji(a)),
@@ -292,10 +292,10 @@ function VeilleSecurite({ hotels, isMobile, profile, adminFromName, setVeilleNbU
           e('div', { key: l, style: { textAlign: "right", fontSize: 11, color: "rgba(255,255,255,.65)" } }, e('b', { style: { display: "block", fontSize: 24, color: c } }, n), l)))),
     erreur && e('div', { style: { background: "#FDECEC", border: "1px solid #F5B5B5", color: "#C53030", borderRadius: 8, padding: "9px 12px", fontSize: 12.5, marginBottom: 12 } }, erreur),
     collecte && collecte !== "en cours" && e('div', { style: { background: "#FFF8EC", border: "1px solid #F0D98A", color: "#8A6D1F", borderRadius: 8, padding: "9px 12px", fontSize: 12.5, marginBottom: 12 } }, collecte),
-    e('div', { style: { display: "flex", gap: 2, flexWrap: "wrap", marginBottom: 18, alignItems: "center", borderBottom: "1px solid #E2E4EE" } },
+    e('div', { className: "dsi-onglets", style: { display: "flex", gap: 2, flexWrap: "wrap", marginBottom: 18, alignItems: "center", borderBottom: "1px solid #E2E4EE" } },
       VEI_CATS.map(([k, l]) => ongletBouton(k, [l, e('span', { key: "n", style: { fontSize: 11, fontWeight: 500, color: "#999" } }, nCat(k))], cat === k && !soft, () => { setCat(k); setSoft(null); setNbBref(12); }, true)),
       soft && ongletBouton("soft", "⭐ " + nomLog(soft) + " ✕", true, () => setSoft(null), true)),
-    e('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "minmax(0,1fr) 300px", gap: 20 } },
+    e('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "minmax(0,1fr) 300px", gap: 20 } },
       e('div', null,
         blocUne,
         vueUne && blocCve,

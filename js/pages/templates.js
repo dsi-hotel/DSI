@@ -68,7 +68,7 @@ function Page_templates(ctx) {
           ),
           React.createElement('div', { style: { fontSize: 13, color: "#777", marginBottom: 20, lineHeight: 1.6 } }, tplActif.desc),
 
-          React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 14, marginBottom: 14 } },
+          React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1fr 1fr", gap: 14, marginBottom: 14 } },
             React.createElement('div', null,
               React.createElement('label', { style: labelStyle }, "Votre nom *"),
               React.createElement('input', { value: tplDemandeur.name, onChange: e => setTplDemandeur({ ...tplDemandeur, name: e.target.value }), placeholder: "Prénom NOM", style: inputStyle })

@@ -11,7 +11,7 @@ function Page_contact(ctx) {
     const inputStyle = { width: "100%", padding: "10px 12px", border: "1px solid #DDD", borderRadius: 7, fontSize: 13, outline: "none", fontFamily: "inherit" };
     const labelStyle = { display: "block", fontSize: 12, fontWeight: 500, color: "#444", marginBottom: 5 };
 
-    content = React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1.6fr 1fr", gap: 20, alignItems: "start" } },
+    content = React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1.6fr 1fr", gap: 20, alignItems: "start" } },
       React.createElement('div', { style: { background: "white", borderRadius: 12, border: "1px solid #E8E8F0", padding: 26 } },
         React.createElement('div', { style: { fontSize: 11, color: G2, fontWeight: 600, letterSpacing: "0.5px", marginBottom: 6 } }, "PARLONS DE VOTRE PROBLÈME"),
         React.createElement('h3', { style: { margin: "0 0 8px", fontSize: 20, fontWeight: 600, color: "#1a1a3e" } }, "Contactez notre support technique"),
@@ -52,7 +52,7 @@ function Page_contact(ctx) {
                 React.createElement('label', { style: labelStyle }, "Votre nom *"),
                 React.createElement('input', { value: supportForm.name, onChange: e => setSupportForm({ ...supportForm, name: e.target.value }), placeholder: "Prénom et nom", style: inputStyle })
               ),
-              React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 12, marginBottom: 14 } },
+              React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1fr 1fr", gap: 12, marginBottom: 14 } },
                 React.createElement('div', null,
                   React.createElement('label', { style: labelStyle }, "Services"),
                   React.createElement('select', { value: supportForm.role, onChange: e => setSupportForm({ ...supportForm, role: e.target.value }), style: inputStyle },
@@ -68,7 +68,7 @@ function Page_contact(ctx) {
                 React.createElement('label', { style: labelStyle }, "Email professionnel *"),
                 React.createElement('input', { value: supportForm.contactEmail, onChange: e => setSupportForm({ ...supportForm, contactEmail: e.target.value }), placeholder: "vous@hotel.com", style: inputStyle })
               ),
-              React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 12, marginBottom: 14 } },
+              React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1fr 1fr", gap: 12, marginBottom: 14 } },
                 React.createElement('div', null,
                   React.createElement('label', { style: labelStyle }, "Catégorie du problème *"),
                   React.createElement('select', { value: supportForm.cat, onChange: e => setSupportForm({ ...supportForm, cat: e.target.value }), style: inputStyle },

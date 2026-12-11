@@ -19,7 +19,7 @@ function Page_mon_installation(ctx) {
       ),
       docsLoading && React.createElement('div', { style: { padding: 20, color: "#999", fontSize: 13 } }, "Chargement..."),
       !docsLoading && docs.length === 0 && React.createElement('div', { style: { background: "white", borderRadius: 10, border: "1px solid #E8E8F0", padding: 28, textAlign: "center", color: "#999", fontSize: 13 } }, "Aucun document disponible pour le moment."),
-      React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "repeat(auto-fill,minmax(300px,1fr))", gap: 14 } },
+      React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "repeat(auto-fill,minmax(300px,1fr))", gap: 14 } },
         visibles.map(d => {
           const fl = docFiles[d.id] || [];
           const imgs = fl.filter(f => isImageFile(f.file_name));

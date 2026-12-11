@@ -83,7 +83,7 @@ function Page_aide_interne(ctx) {
       aideModal && aideForm && React.createElement('div', { onClick: (e) => { if (e.target === e.currentTarget) setAideModal(null); }, style: { position: "fixed", inset: 0, background: "rgba(15,15,36,.55)", display: "flex", alignItems: "flex-start", justifyContent: "center", padding: isMobile ? "12px" : "40px 20px", zIndex: 1000, overflowY: "auto" } },
         React.createElement('div', { onClick: e => e.stopPropagation(), style: { background: "#FFF", borderRadius: 12, padding: isMobile ? 18 : 26, width: "100%", maxWidth: 640, boxShadow: "0 12px 40px rgba(0,0,0,.25)", marginBottom: 30 } },
           React.createElement('h3', { style: { margin: "0 0 18px", fontSize: 18, color: SB } }, aideModal === "new" ? "Nouvelle procédure interne" : "Modifier la procédure interne"),
-          React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "2fr 1fr", gap: 12, marginBottom: 12 } },
+          React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "2fr 1fr", gap: 12, marginBottom: 12 } },
             React.createElement('div', null,
               React.createElement('label', { style: lbl }, "Titre *"),
               React.createElement('input', { value: aideForm.titre, onChange: e => setAideForm({ ...aideForm, titre: e.target.value }), placeholder: "Ex. : Procédure d'onboarding d'un nouveau technicien", style: inp })

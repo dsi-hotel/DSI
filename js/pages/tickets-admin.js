@@ -747,7 +747,7 @@ function Page_tickets_admin(ctx) {
             React.createElement('select', { value: f.hotel_id, onChange: e => setF({ hotel_id: e.target.value }), autoFocus: true, style: inp },
               React.createElement('option', { value: "" }, "— Choisir l'hôtel qui appelle —"),
               hotels.slice().sort((a, b) => String(a.name).localeCompare(String(b.name), "fr")).map(h => React.createElement('option', { key: h.id, value: h.id }, h.name))),
-            React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 10 } },
+            React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1fr 1fr", gap: 10 } },
               React.createElement('div', null,
                 React.createElement('label', { style: lbl }, "Nom de l'appelant *"),
                 React.createElement('input', { value: f.contact_name, onChange: e => choisirContact(e.target.value), list: "tel-contacts", placeholder: "Prénom Nom", style: inp }),

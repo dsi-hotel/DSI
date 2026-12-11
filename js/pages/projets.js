@@ -127,7 +127,7 @@ function Page_projets(ctx) {
             React.createElement('label', { style: labelS }, "Description"),
             React.createElement('textarea', { value: projForm.description, onChange: e => setProjForm({ ...projForm, description: e.target.value }), placeholder: "Contexte, objectifs, livrables...", style: { ...inputS, minHeight: 76, resize: "vertical" } })
           ),
-          React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 10, marginBottom: 11 } },
+          React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1fr 1fr", gap: 10, marginBottom: 11 } },
             React.createElement('div', null,
               React.createElement('label', { style: labelS }, "Hôtel concerné"),
               React.createElement('select', { value: projForm.hotel_id, onChange: e => setProjForm({ ...projForm, hotel_id: e.target.value }), style: inputS },
@@ -145,7 +145,7 @@ function Page_projets(ctx) {
               )
             )
           ),
-          React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 10, marginBottom: 11 } },
+          React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1fr 1fr", gap: 10, marginBottom: 11 } },
             React.createElement('div', null,
               React.createElement('label', { style: labelS }, "Responsable"),
               React.createElement('input', { value: projForm.responsable, onChange: e => setProjForm({ ...projForm, responsable: e.target.value }), placeholder: "Nom du responsable", style: inputS })
@@ -155,7 +155,7 @@ function Page_projets(ctx) {
               React.createElement('input', { value: projForm.technicien, onChange: e => setProjForm({ ...projForm, technicien: e.target.value }), placeholder: "Nom du technicien", style: inputS })
             )
           ),
-          React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr 1fr", gap: 10, marginBottom: 11 } },
+          React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "minmax(0,1fr)" : "1fr 1fr 1fr", gap: 10, marginBottom: 11 } },
             React.createElement('div', null,
               React.createElement('label', { style: labelS }, "Priorité"),
               React.createElement('select', { value: projForm.priorite, onChange: e => setProjForm({ ...projForm, priorite: e.target.value }), style: inputS },

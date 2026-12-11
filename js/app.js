@@ -893,6 +893,15 @@ function App() {
     if (!openTicketId || !isAdmin) { setCreneauTicket(null); setCreneauCommentaire(""); return; }
     sb.rpc("creneau_du_ticket", { p_ticket_id: openTicketId }).then(({ data, error }) => { setCreneauTicket((!error && data) ? data : null); });
   }, [openTicketId, isAdmin]);
+  // Indicateur « remarque » : on vérifie à l'ouverture du ticket s'il a une remarque
+  // interne, pour que le bouton Remarque clignote en rouge sans avoir à l'ouvrir.
+  useEffect(() => {
+    if (!openTicketId || !isAdmin) return;
+    const id = openTicketId;
+    Promise.resolve(sb.rpc("get_ticket_note", { p_ticket_id: id })).then(({ data, error }) => {
+      if (!error) setNoteSaved(prev => ({ ...prev, [id]: !!String(data || "").trim() }));
+    }).catch(() => {});
+  }, [openTicketId, isAdmin]);
   const statuerCreneauTicket = async (statut) => {
     if (!creneauTicket) return;
     setCreneauBusy(true);

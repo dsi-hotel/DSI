@@ -6834,6 +6834,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
     return Array.from(set).sort();
   };
 
+  const [tcFiltre, setTcFiltre] = useState("toutes"); // page Mes demandes (client) : toutes | encours | terminees
   const toggleTicket = (id) => {
     if (openTicketId === id) { setOpenTicketId(null); return; }
     setOpenTicketId(id);
@@ -8847,7 +8848,7 @@ const nav = isAdmin
     content, badgeValidation, closeMode, closeSel, go, loadTickets, mergeMode, mergeSel, msgsSansDoublon,
     nettoyerSignature, openTicketId, openViewer, replyBusy, replyFiles, replyNote, replyText, sendReply,
     setReplyFiles, setReplyText, ticketFiles, ticketMsgs, tickets, ticketsLoading, toggleCloseSel,
-    toggleMergeSel, toggleTicket
+    toggleMergeSel, toggleTicket, isMobile, tcFiltre, setTcFiltre
   });
 
   // ---------- ADMIN : DOCUMENTATION TECHNIQUE ----------

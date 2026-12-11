@@ -7,7 +7,7 @@ function Page_m365(ctx) {
     M365_APP_ID, fmtDateHeureFr2, hotels, loadM365, msAjout, msAjouterTenant, msAlertes, msDomaine,
     msEnregistrerNote, msErr, msFiltre, msLoading, msMajTenant, msMsg, msNoteEdit, msPrendreEnCharge, msTab,
     msTenants, msVoirInfo, msVoirResolues, msPartages, msRetirerPartage, setMsAjout, setMsDomaine, setMsFiltre, setMsMsg, setMsNoteEdit,
-    setMsTab, setMsVoirInfo, setMsVoirResolues, setPendingTicketRef
+    setMsTab, setMsVoirInfo, setMsVoirResolues, setPendingTicketRef, msAjoutOuvert, setMsAjoutOuvert, isMobile
   } = ctx;
     const SEVM = { high: { l: "Haute", c: "#C53030", bg: "#FDECEC" }, medium: { l: "Moyenne", c: "#B7791F", bg: "#FFF6E5" }, low: { l: "Faible", c: "#718096", bg: "#F0F0F4" }, informational: { l: "Info", c: "#2B6CB0", bg: "#EBF4FF" } };
     const sevM = (s) => SEVM[s] || { l: s || "—", c: "#718096", bg: "#F0F0F4" };
@@ -64,20 +64,117 @@ function Page_m365(ctx) {
     const carteDuFiltre = (f) => cartes.find(c => c.filtre === f);
     if (msFiltre) { const cf = carteDuFiltre(msFiltre); vues = cf ? alertesDeCarte(cf, vues) : vues.filter(a => a.tenant_id === msFiltre); }
 
+    // ===== COCKPIT (présentation A) : chiffres clés, « À traiter maintenant », tuiles des tenants =====
+    const pl = (n, mot) => n + " " + mot + (n > 1 ? "s" : "");
+    const consentements = (t) => {
+      const manque = /missing service principal|AADSTS7000229|AADSTS700016|Consentement administrateur manquant/i.test(String(t.derniere_erreur || ""));
+      const l = [["Supervision", !manque && !!t.derniere_synchro]];
+      if (M365_PROV_APP_ID) l.push(["Création de comptes", !!t.consent_prov_le]);
+      if (typeof M365_BLOCAGE_APP_ID !== "undefined" && M365_BLOCAGE_APP_ID) l.push(["Bloquer expéditeur", !!t.consent_blocage_le]);
+      if (typeof M365_LECTURE_APP_ID !== "undefined" && M365_LECTURE_APP_ID) l.push(["Lecture Oscar", !!t.consent_lecture_le]);
+      return { total: l.length, ok: l.filter(x => x[1]).length, manquants: l.filter(x => !x[1]).map(x => x[0]) };
+    };
+    const consManquants = actifsT.reduce((n, t) => n + (consentements(t).total - consentements(t).ok), 0);
+    const hotelsSuivis = new Set();
+    cartes.forEach(c => { if (c.t.actif) { if (c.hotelId) hotelsSuivis.add(c.hotelId); else if (!c.parts.length && c.t.hotel_id) hotelsSuivis.add(c.t.hotel_id); } });
+    const sansTenant = Math.max(0, hotels.length - hotelsSuivis.size);
+    const allerCarte = (c) => {
+      setMsTab("tenants");
+      setTimeout(() => { const el = document.getElementById("ms-carte-" + c.cle); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }, 120);
+    };
+    const voirAlertesCarte = (c) => { setMsFiltre(c.filtre); setMsTab("alertes"); };
+    const ouvrirAjout = () => { setMsTab("tenants"); setMsAjoutOuvert(true); setTimeout(() => { const el = document.getElementById("ms-ajout"); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }, 120); };
+    // Une ligne par problème, du plus urgent au moins urgent
+    const actions = [];
+    cartes.forEach(c => {
+      const t = c.t;
+      if (!t.actif) return;
+      const ouvT = alertesDeCarte(c, ouv), hautesT = ouvT.filter(a => a.severite === "high").length;
+      const aPrendre = ouvT.filter(a => !a.vu_par && a.severite !== "informational" && a.severite !== "high").length;
+      if (hautesT > 0) actions.push({ p: 0, n: 1000 + hautesT, t: pl(hautesT, "alerte") + " haute" + (hautesT > 1 ? "s" : ""), d: c.nom, b: "Voir", fn: () => voirAlertesCarte(c) });
+      if (aPrendre > 0) actions.push({ p: 1, n: aPrendre, t: pl(aPrendre, "alerte") + " à prendre en charge", d: c.nom, b: "Voir", fn: () => voirAlertesCarte(c) });
+      if (!c.principal) return; // réglages du tenant : une seule fois, sur la carte principale
+      if (enErreur(t)) actions.push({ p: 0, n: 500, t: "Erreur de synchronisation", d: c.nom + " · " + String(t.derniere_erreur || "").slice(0, 90), b: "Voir", fn: () => allerCarte(c) });
+      if (t.defender === false) actions.push({ p: 1, n: 0, t: "Pas de licence Defender", d: c.nom + " · les alertes de sécurité ne remontent pas", b: "Voir", fn: () => allerCarte(c) });
+      const cs = consentements(t);
+      if (cs.manquants.length) actions.push({ p: 1, n: cs.manquants.length, t: cs.manquants.length > 1 ? cs.manquants.length + " consentements à accorder" : "Consentement à accorder", d: c.nom + " · " + cs.manquants.join(", "), b: "Accorder", fn: () => allerCarte(c) });
+      if (t.entra_p1 === false) actions.push({ p: 2, n: 0, t: "Pas d'Entra ID P1", d: c.nom + " · connexions à risque non visibles", b: "Voir", fn: () => allerCarte(c) });
+    });
+    cartes.filter(c => c.principal && !c.t.actif).forEach(c => actions.push({ p: 3, n: 0, t: "Supervision suspendue", d: c.nom, b: "Voir", fn: () => allerCarte(c) }));
+    if (sansTenant > 0) actions.push({ p: 3, n: sansTenant, t: pl(sansTenant, "établissement") + " sans tenant", d: "pas encore rattaché" + (sansTenant > 1 ? "s" : "") + " au portail", b: "Ajouter", fn: ouvrirAjout });
+    actions.sort((a, b) => a.p - b.p || b.n - a.n || String(a.d).localeCompare(String(b.d)));
+    const COUL = { 0: "#C53030", 1: "#DD6B20", 2: "#E0A526", 3: "#A0AEC0" };
+    const etatCarte = (c) => {
+      const t = c.t, ouvT = alertesDeCarte(c, ouv);
+      if (!t.actif) return { r: 4, l: "Suspendu" };
+      if (enErreur(t) || ouvT.some(a => a.severite === "high")) return { r: 0, l: enErreur(t) ? "Erreur" : "Alerte haute" };
+      const cs = consentements(t);
+      if (ouvT.length || t.defender === false || cs.manquants.length) return { r: 2, l: ouvT.length ? pl(ouvT.length, "alerte") : "À compléter" };
+      return { r: 3, l: "OK" };
+    };
+    const TUILE = { 0: ["#FDECEC", "#F5B5B5", "#9B2C2C"], 2: ["#FFF6E5", "#F5D9A8", "#8A4B08"], 3: ["#E9F6EE", "#B7E0C6", "#276749"], 4: ["#F4F5F9", "#E2E4EE", "#5A6172"] };
+    const carteBloc = { background: "white", border: "1px solid #E2E4EE", borderRadius: 12 };
+    const kpi = (lbl, val, coul, sous, sombre, onClick) => React.createElement(onClick ? 'button' : 'div', { type: onClick ? "button" : undefined, onClick, title: onClick ? "Voir le détail" : undefined,
+        style: Object.assign({ textAlign: "left", padding: "14px 16px", fontFamily: "inherit", cursor: onClick ? "pointer" : "default", minWidth: 0 }, sombre ? { background: "#14142E", border: "1px solid #14142E", borderRadius: 12 } : carteBloc) },
+      React.createElement('div', { style: { fontSize: 12, color: sombre ? "#C9C9DC" : "#5A6172" } }, lbl),
+      React.createElement('div', { style: { fontSize: 30, fontWeight: 800, color: coul, lineHeight: 1.2, margin: "2px 0" } }, String(val)),
+      React.createElement('div', { style: { fontSize: 11.5, color: sombre ? "#C9C9DC" : "#5A6172" } }, sous));
+    const titreCockpit = (nbHautes > 0 ? pl(nbHautes, "alerte") + " haute" + (nbHautes > 1 ? "s" : "") : ouv.length > 0 ? pl(ouv.length, "alerte") + " ouverte" + (ouv.length > 1 ? "s" : "") : "Aucune alerte")
+      + (nbErr > 0 ? " · " + pl(nbErr, "tenant") + " en erreur" : "") + (nbSansDef > 0 ? " · " + pl(nbSansDef, "tenant") + " sans Defender" : "");
+    const cartesTriees = cartes.slice().map(c => ({ c, e: etatCarte(c) })).sort((a, b) => a.e.r - b.e.r || String(a.c.nom).localeCompare(String(b.c.nom)));
+    const bOr = { padding: "9px 16px", background: G, border: "1px solid " + G, color: "#14142E", borderRadius: 8, fontSize: 12.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" };
+    const bBlanc = { padding: "9px 14px", background: "white", border: "1px solid #DDE0EA", color: "#1a1a3e", borderRadius: 8, fontSize: 12.5, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", textDecoration: "none", display: "inline-flex", alignItems: "center" };
+
     content = React.createElement('div', null,
-      React.createElement('div', { style: { fontSize: 12.5, color: "#888", marginBottom: 16, lineHeight: 1.6 } },
-        "Alertes de sécurité Microsoft 365 de chaque établissement (Microsoft Defender : hameçonnage, malwares, e-mails signalés, règles de transfert suspectes, connexions à risque…). Les tenants sont relus automatiquement environ toutes les 20 à 30 minutes. Une nouvelle alerte de gravité haute crée un ticket « Cyber Sécurité » urgent et envoie un e-mail à l'équipe."),
-      React.createElement('div', { style: { display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 16 } },
-        tuile("Établissements suivis", new Set(cartes.filter(c => c.t.actif && c.hotelId).map(c => c.hotelId)).size + " / " + hotels.length, "#0F0F24"),
-        tuile("Alertes hautes ouvertes", nbHautes, nbHautes > 0 ? "#C53030" : "#2F855A"),
-        tuile("À prendre en charge", nbNonPrises, nbNonPrises > 0 ? "#DD6B20" : "#2F855A"),
-        tuile("Tenants en erreur", nbErr, nbErr > 0 ? "#C53030" : "#2F855A"),
-        tuile("Sans Defender", nbSansDef, nbSansDef > 0 ? "#B7791F" : "#2F855A")
-      ),
-      ongletsBarre([["tenants", "🏨 Établissements" + (nbErr ? " (⚠ " + nbErr + ")" : "")], ["alertes", "🚨 Alertes" + (ouv.length ? " (" + ouv.length + ")" : "")]], msTab, setMsTab, { droite: [
-        React.createElement('a', { key: "def", href: "https://security.microsoft.com/alerts", target: "_blank", rel: "noopener noreferrer", style: { marginLeft: "auto", fontSize: 12, color: "#2B6CB0", textDecoration: "none", border: "1px solid #BEE3F8", background: "white", borderRadius: 7, padding: "6px 11px" } }, "Microsoft Defender ↗"),
-        React.createElement('button', { key: "act", onClick: () => loadM365(), disabled: msLoading, style: { padding: "7px 13px", background: "white", border: "1px solid #DDD", color: "#555", borderRadius: 7, fontSize: 12, cursor: "pointer" } }, msLoading ? "…" : "🔄 Actualiser")
-      ] }),
+      React.createElement('div', { style: { display: "flex", alignItems: "flex-end", gap: 10, flexWrap: "wrap", marginBottom: 16 } },
+        React.createElement('div', { style: { flex: "1 1 360px", minWidth: 0 } },
+          React.createElement('div', { style: { fontSize: 11.5, fontWeight: 700, letterSpacing: ".08em", color: G2, textTransform: "uppercase" } }, "Microsoft 365 · " + pl(actifsT.length, "tenant") + " suivi" + (actifsT.length > 1 ? "s" : "") + " · " + hotelsSuivis.size + " établissements sur " + hotels.length),
+          React.createElement('div', { style: { fontSize: isMobile ? 21 : 26, fontWeight: 800, color: "#1a1a3e", marginTop: 4 } }, titreCockpit)),
+        React.createElement('button', { type: "button", onClick: ouvrirAjout, style: bBlanc }, "+ Ajouter un tenant"),
+        React.createElement('a', { href: "https://security.microsoft.com/alerts", target: "_blank", rel: "noopener noreferrer", style: bBlanc }, "Microsoft Defender ↗"),
+        React.createElement('button', { type: "button", onClick: () => loadM365(), disabled: msLoading, style: bOr }, msLoading ? "Actualisation…" : "🔄 Actualiser")),
+      React.createElement('div', { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 12, marginBottom: 16 } },
+        kpi("Alertes hautes ouvertes", nbHautes, nbHautes > 0 ? "#FF8A80" : "#68D391", nbNonPrises + " à prendre en charge", true, () => { setMsFiltre(""); setMsTab("alertes"); }),
+        kpi("Tenants suivis", actifsT.length, "#1a1a3e", hotelsSuivis.size + " établissements sur " + hotels.length),
+        kpi("Sans Defender", nbSansDef, nbSansDef > 0 ? "#B45309" : "#2F855A", nbSansDef > 0 ? "alertes non remontées" : "tous couverts"),
+        kpi("Consentements manquants", consManquants, consManquants > 0 ? "#B45309" : "#2F855A", consManquants > 0 ? "à accorder" : "tous accordés"),
+        kpi("Tenants en erreur", nbErr, nbErr > 0 ? "#C53030" : "#2F855A", nbErr > 0 ? "synchro à corriger" : "synchro OK")),
+      React.createElement('div', { style: { display: "flex", gap: 18, flexWrap: "wrap", alignItems: "flex-start", marginBottom: 22 } },
+        React.createElement('div', { style: Object.assign({ flex: "1 1 400px", minWidth: 0, padding: "16px 18px" }, carteBloc) },
+          React.createElement('div', { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 6 } },
+            React.createElement('div', { style: { fontSize: 15, fontWeight: 700, color: "#1a1a3e" } }, "À traiter maintenant"),
+            React.createElement('span', { style: { fontSize: 12, color: "#5A6172" } }, pl(actions.length, "action"))),
+          actions.length === 0
+            ? React.createElement('div', { style: { padding: "18px 0", fontSize: 13, color: "#276749" } }, "✅ Rien à traiter pour le moment.")
+            : React.createElement('div', { style: { maxHeight: 470, overflowY: "auto", margin: "0 -4px", padding: "0 4px" } },
+                actions.map((a, i) => React.createElement('div', { key: i, style: { display: "flex", gap: 12, alignItems: "center", padding: "11px 0", borderTop: "1px solid #EEF0F5" } },
+                  React.createElement('span', { style: { width: 10, height: 10, borderRadius: 5, background: COUL[a.p], flexShrink: 0 } }),
+                  React.createElement('div', { style: { flex: 1, minWidth: 0 } },
+                    React.createElement('div', { style: { fontSize: 13.5, fontWeight: 600, color: "#1a1a3e" } }, a.t),
+                    React.createElement('div', { title: a.d, style: { fontSize: 12, color: "#5A6172", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, a.d)),
+                  React.createElement('button', { type: "button", onClick: a.fn, style: { height: 32, padding: "0 13px", borderRadius: 8, border: "1px solid #DDE0EA", background: "white", fontSize: 12.5, fontWeight: 600, color: "#1a1a3e", cursor: "pointer", fontFamily: "inherit", flexShrink: 0 } }, a.b))))),
+        React.createElement('div', { style: { flex: "1 1 480px", minWidth: 0 } },
+          React.createElement('div', { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 8 } },
+            React.createElement('div', { style: { fontSize: 15, fontWeight: 700, color: "#1a1a3e" } }, "Tenants"),
+            React.createElement('span', { style: { fontSize: 12, color: "#5A6172" } }, "clic = réglages du tenant")),
+          cartes.length === 0
+            ? React.createElement('div', { style: { padding: 18, fontSize: 13, color: "#888" } }, "Aucun tenant suivi pour l'instant.")
+            : React.createElement('div', { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))", gap: 10 } },
+              cartesTriees.map(({ c, e }) => {
+                const t = c.t, [bg, bd, tx] = TUILE[e.r] || TUILE[4], cs = consentements(t);
+                const lic = (lbl, v) => React.createElement('span', { key: lbl, style: { padding: "2px 7px", borderRadius: 10, background: v === true ? "white" : v === false ? "#FDECEC" : "#F4F5F9", color: v === true ? "#276749" : v === false ? "#9B2C2C" : "#888" } }, lbl + (v === true ? " ✓" : v === false ? " ✗" : " ?"));
+                return React.createElement('button', { key: c.cle, type: "button", onClick: () => allerCarte(c), title: "Voir les réglages de " + c.nom,
+                    style: { textAlign: "left", background: bg, border: "1px solid " + bd, borderRadius: 12, padding: "12px 13px", cursor: "pointer", fontFamily: "inherit", display: "flex", flexDirection: "column", gap: 6, minWidth: 0 } },
+                  React.createElement('div', { style: { display: "flex", justifyContent: "space-between", gap: 8, width: "100%" } },
+                    React.createElement('b', { style: { fontSize: 13.5, color: "#1a1a3e", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 } }, c.nom),
+                    React.createElement('span', { style: { fontSize: 11, fontWeight: 700, color: tx, whiteSpace: "nowrap" } }, e.l)),
+                  React.createElement('span', { style: { fontSize: 11.5, color: "#5A6172" } }, t.derniere_synchro ? "Synchro " + fmtDateHeureFr2(t.derniere_synchro) : "En attente de synchro"),
+                  React.createElement('div', { style: { display: "flex", gap: 5, flexWrap: "wrap", fontSize: 11 } },
+                    lic("Defender", t.defender), lic("Entra P1", t.entra_p1),
+                    React.createElement('span', { key: "cs", style: { padding: "2px 7px", borderRadius: 10, background: cs.ok === cs.total ? "white" : "#FFF6E5", color: cs.ok === cs.total ? "#276749" : "#8A4B08" } }, "Consentements " + cs.ok + "/" + cs.total)));
+              })))),
+      React.createElement('div', { style: { fontSize: 15, fontWeight: 700, color: "#1a1a3e", marginBottom: 4 } }, "Détail"),
+      ongletsBarre([["tenants", "🏨 Établissements" + (nbErr ? " (⚠ " + nbErr + ")" : "")], ["alertes", "🚨 Alertes" + (ouv.length ? " (" + ouv.length + ")" : "")]], msTab, setMsTab),
       msMsg && React.createElement('div', { style: { fontSize: 12.5, marginBottom: 12, padding: "9px 12px", borderRadius: 8, background: msMsg.startsWith("❌") ? "#FDECEC" : "#F0F7F2", border: "1px solid " + (msMsg.startsWith("❌") ? "#F5B5B5" : "#C6E6D0"), color: msMsg.startsWith("❌") ? "#C53030" : "#2F855A", display: "flex", gap: 10, alignItems: "flex-start" } },
         React.createElement('span', { style: { flex: 1 } }, msMsg),
         React.createElement('button', { onClick: () => setMsMsg(""), style: { border: "none", background: "none", cursor: "pointer", color: "inherit", fontSize: 14 } }, "×")),
@@ -143,8 +240,10 @@ function Page_m365(ctx) {
 
       // ----- Onglet ÉTABLISSEMENTS (tenants) -----
       msTab === "tenants" && React.createElement('div', null,
-        React.createElement('div', { style: { background: "white", border: "1px solid #E8E8F0", borderRadius: 10, padding: "14px 16px", marginBottom: 14 } },
-          React.createElement('div', { style: { fontSize: 13.5, fontWeight: 700, color: "#1a1a3e", marginBottom: 8 } }, "➕ Ajouter un établissement"),
+        (msAjoutOuvert || (msAjout && msAjout.tenant_id) || msDomaine) && React.createElement('div', { id: "ms-ajout", style: { background: "white", border: "1px solid " + G, borderRadius: 10, padding: "14px 16px", marginBottom: 14, scrollMarginTop: 90 } },
+          React.createElement('div', { style: { display: "flex", alignItems: "center", marginBottom: 8 } },
+            React.createElement('div', { style: { fontSize: 13.5, fontWeight: 700, color: "#1a1a3e", flex: 1 } }, "➕ Ajouter un tenant"),
+            React.createElement('button', { type: "button", onClick: () => { setMsAjoutOuvert(false); setMsDomaine(""); setMsAjout({ tenant_id: "", nom: "", hotel_id: "" }); }, "aria-label": "Fermer", style: { border: "none", background: "none", cursor: "pointer", fontSize: 16, color: "#888" } }, "×")),
           React.createElement('div', { style: { fontSize: 12, color: "#666", lineHeight: 1.6, marginBottom: 10 } },
             "1. Saisissez le domaine Microsoft 365 de l'hôtel et ouvrez le lien de consentement, connecté avec un compte administrateur global de ce tenant → « Accepter ». ",
             "2. De retour sur le portail, l'ID de locataire est rempli automatiquement (sinon : Entra → Vue d'ensemble → ID de locataire). ",
@@ -178,7 +277,7 @@ function Page_m365(ctx) {
             const consentBlocOk = !!t.consent_blocage_le;
             const consentLecOk = !!t.consent_lecture_le;
             const surTous = partage ? " (commun aux " + c.parts.length + " établissements du tenant)" : "";
-            return React.createElement('div', { key: c.cle, style: { background: t.actif ? "white" : "#FAFAFC", border: "1px solid " + (err ? "#F5B5B5" : "#E8E8F0"), borderLeft: "5px solid " + (!t.actif ? "#CBD5E0" : err ? "#C53030" : hautesT ? "#C53030" : ouvT.length ? "#DD6B20" : "#2F855A"), borderRadius: 10, padding: "11px 15px", opacity: t.actif ? 1 : 0.7 } },
+            return React.createElement('div', { key: c.cle, id: "ms-carte-" + c.cle, style: { scrollMarginTop: 90, background: t.actif ? "white" : "#FAFAFC", border: "1px solid " + (err ? "#F5B5B5" : "#E8E8F0"), borderLeft: "5px solid " + (!t.actif ? "#CBD5E0" : err ? "#C53030" : hautesT ? "#C53030" : ouvT.length ? "#DD6B20" : "#2F855A"), borderRadius: 10, padding: "11px 15px", opacity: t.actif ? 1 : 0.7 } },
               React.createElement('div', { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" } },
                 React.createElement('span', { style: { fontSize: 13.5, fontWeight: 700, color: "#1a1a3e" } }, c.nom),
                 partage && c.domaines && c.domaines.length > 0 && React.createElement('span', { style: { fontSize: 11.5, color: "#2B6CB0" } }, "@" + c.domaines.join(", @")),

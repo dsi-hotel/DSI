@@ -5763,6 +5763,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   const [msNoteEdit, setMsNoteEdit] = useState(null);
   const [msDomaine, setMsDomaine] = useState("");
   // Retour du lien de consentement Microsoft (?admin_consent=True&tenant=...) : pré-remplit l'ajout
+  const [msAjoutOuvert, setMsAjoutOuvert] = useState(false); // formulaire « Ajouter un tenant » (page Microsoft 365)
   const [msAjout, setMsAjout] = useState(() => {
     try {
       const q = new URLSearchParams(window.location.search);
@@ -9057,7 +9058,7 @@ const nav = isAdmin
     content, M365_APP_ID, fmtDateHeureFr2, hotels, loadM365, msAjout, msAjouterTenant, msAlertes, msDomaine,
     msEnregistrerNote, msErr, msFiltre, msLoading, msMajTenant, msMsg, msNoteEdit, msPrendreEnCharge, msTab,
     msTenants, msVoirInfo, msVoirResolues, msPartages, msRetirerPartage, setMsAjout, setMsDomaine, setMsFiltre, setMsMsg, setMsNoteEdit,
-    setMsTab, setMsVoirInfo, setMsVoirResolues, setPendingTicketRef
+    setMsTab, setMsVoirInfo, setMsVoirResolues, setPendingTicketRef, msAjoutOuvert, setMsAjoutOuvert, isMobile
   });
 
   if (page === "veille" && isAdmin) content = Page_veille({

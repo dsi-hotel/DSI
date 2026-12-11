@@ -404,6 +404,7 @@ function App() {
     }
     return true;
   };
+  const [tplChoix, setTplChoix] = useState(null);        // page Créations / Modifications : demande choisie (avant « Continuer »)
   const [tplActif, setTplActif] = useState(null);        // template en cours de remplissage
   const [tplValues, setTplValues] = useState({});        // valeurs saisies
   const [tplDemandeur, setTplDemandeur] = useState({ name: "", email: "" });
@@ -8742,7 +8743,8 @@ const nav = isAdmin
   // ---------- CONTACT ----------
   if (page === "templates" && (isSupervisor || isAdmin || !!myHotelId)) content = Page_templates({
     content, TEMPLATES, champVisible, creneauxPris, isMobile, ouvrirTemplate, setTplActif, setTplDemandeur,
-    setTplValues, soumettreTemplate, tplActif, tplDemandeur, tplError, tplOk, tplSending, tplValues
+    setTplValues, soumettreTemplate, tplActif, tplDemandeur, tplError, tplOk, tplSending, tplValues,
+    tplChoix, setTplChoix, setPage, isAdmin
   });
 
   if (page === "contact" && !isAdmin) content = Page_contact({

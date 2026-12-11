@@ -5,27 +5,58 @@ function Page_templates(ctx) {
   let content = ctx.content;
   const {
     TEMPLATES, champVisible, creneauxPris, isMobile, ouvrirTemplate, setTplActif, setTplDemandeur,
-    setTplValues, soumettreTemplate, tplActif, tplDemandeur, tplError, tplOk, tplSending, tplValues
+    setTplValues, soumettreTemplate, tplActif, tplDemandeur, tplError, tplOk, tplSending, tplValues,
+    tplChoix, setTplChoix, setPage, isAdmin
   } = ctx;
     const inputStyle = { width: "100%", padding: "10px 12px", border: "1px solid #DDD", borderRadius: 7, fontSize: 13, outline: "none", fontFamily: "inherit", boxSizing: "border-box" };
     const labelStyle = { display: "block", fontSize: 12, fontWeight: 500, color: "#444", marginBottom: 5 };
 
     if (!tplActif) {
-      content = React.createElement('div', null,
-        React.createElement('div', { style: { fontSize: 13, color: "#777", marginBottom: 18, lineHeight: 1.6 } },
-          "Choisissez un modèle de demande. Une fois rempli, il est envoyé au support DSI Hotel (vous en gardez une trace dans vos demandes) et un PDF récapitulatif est téléchargé."),
-        React.createElement('div', { style: { display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 14 } },
-          TEMPLATES.map(tpl => React.createElement('button', {
-            key: tpl.key, onClick: () => ouvrirTemplate(tpl),
-            style: { textAlign: "left", background: "white", border: "1px solid #E8E8F0", borderRadius: 12, padding: 18, cursor: "pointer", display: "flex", gap: 14, alignItems: "flex-start" }
-          },
-            React.createElement('div', { style: { fontSize: 26 } }, tpl.icon),
-            React.createElement('div', null,
-              React.createElement('div', { style: { fontSize: 15, fontWeight: 600, color: "#1a1a3e", marginBottom: 4 } }, tpl.titre),
-              React.createElement('div', { style: { fontSize: 12.5, color: "#888", lineHeight: 1.5 } }, tpl.desc)
-            )
-          ))
-        )
+      // ===== Présentation B : question guidée « Que souhaitez-vous faire ? » + encadré « À préparer » =====
+      const LIBELLES = {
+        arrivee: ["Une personne arrive dans l'hôtel", "Créer ses accès réseau, ses codes et sa boîte mail"],
+        suppression: ["Une personne quitte l'hôtel", "Désactiver ou supprimer son compte"],
+        modifmail: ["Un compte ou un mot de passe à changer", "Messagerie, session Windows, nom affiché"],
+        installation: ["Un programme à installer", "Sur un ou plusieurs ordinateurs, au créneau souhaité"],
+      };
+      // Délai d'après la priorité de la demande (grille de priorités du support)
+      const DELAIS = { Urgente: "action immédiate", Urgent: "action immédiate", Haute: "sous 2 h", Moyenne: "sous 24 h", Basse: "sous 48 h" };
+      const choisi = TEMPLATES.find(t => t.key === tplChoix) || TEMPLATES[0];
+      const aPreparer = (tpl) => (tpl.champs || []).filter(c => c.req && c.type !== "validation" && !c.showIf && !c.showIfEquals && !c.showIfNotEquals && !c.showIfIncludes && c.type !== "radio")
+        .map(c => c.label.replace(/\s*\([^()]*\)\s*$/, ""));
+      const avecValidation = (tpl) => (tpl.champs || []).some(c => c.type === "validation");
+      const delaiDe = (tpl) => tpl.key === "installation" ? "au créneau choisi" : (DELAIS[tpl.prio] || null);
+      const lib = (tpl) => LIBELLES[tpl.key] || [tpl.titre, tpl.desc];
+      const prep = aPreparer(choisi);
+      content = React.createElement('div', { style: { display: "flex", gap: 28, flexWrap: "wrap", alignItems: "flex-start", maxWidth: 1180 } },
+        React.createElement('div', { style: { flex: "999 1 520px", minWidth: 0, display: "flex", flexDirection: "column", gap: 12 } },
+          React.createElement('div', { style: { fontSize: 12.5, fontWeight: 700, color: G2, letterSpacing: ".06em", textTransform: "uppercase" } }, "Nouvelle demande"),
+          React.createElement('h2', { style: { margin: "0 0 6px", fontSize: isMobile ? 24 : 30, fontWeight: 800, color: "#1a1a3e", lineHeight: 1.2 } }, "Que souhaitez-vous faire ?"),
+          React.createElement('div', { role: "radiogroup", "aria-label": "Type de demande", style: { display: "flex", flexDirection: "column", gap: 10 } },
+            TEMPLATES.map(tpl => {
+              const on = tpl.key === choisi.key;
+              const [titre, sous] = lib(tpl);
+              return React.createElement('button', { key: tpl.key, type: "button", role: "radio", "aria-checked": on,
+                  onClick: () => setTplChoix(tpl.key), onDoubleClick: () => ouvrirTemplate(tpl),
+                  style: { display: "flex", alignItems: "center", gap: 16, padding: isMobile ? "14px 14px" : "17px 20px", borderRadius: 14, border: on ? "2px solid " + G : "1px solid #E2E4EE", background: on ? "#FFFBEB" : "white", cursor: "pointer", fontFamily: "inherit", textAlign: "left", width: "100%", color: "#1a1a3e", margin: on ? 0 : 1 } },
+                React.createElement('span', { "aria-hidden": true, style: { width: 22, height: 22, borderRadius: 11, border: on ? "7px solid " + G : "2px solid #C9CED8", flexShrink: 0, boxSizing: "border-box", background: "white" } }),
+                React.createElement('span', { style: { flex: 1, minWidth: 0 } },
+                  React.createElement('b', { style: { fontSize: 16.5, display: "block" } }, titre),
+                  React.createElement('span', { style: { display: "block", fontSize: 13.5, color: "#5A6172", marginTop: 3 } }, sous)));
+            })),
+          React.createElement('div', { style: { display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap", marginTop: 6 } },
+            React.createElement('button', { type: "button", onClick: () => ouvrirTemplate(choisi), style: { height: 48, padding: "0 28px", borderRadius: 10, border: "none", background: "#14142E", color: "#E7C977", fontSize: 15, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" } }, "Continuer"),
+            !isAdmin && setPage && React.createElement('button', { type: "button", onClick: () => setPage("contact"), style: { background: "none", border: "none", color: G2, fontSize: 14, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", padding: "8px 4px" } }, "Autre chose ? Demande libre")),
+          React.createElement('div', { style: { fontSize: 12.5, color: "#888", lineHeight: 1.6, marginTop: 4 } },
+            "Une fois remplie, la demande est envoyée au support DSI Hotel (vous en gardez une trace dans vos demandes) et un PDF récapitulatif est téléchargé.")),
+        React.createElement('div', { style: { flex: "1 1 300px", minWidth: 0, background: "#14142E", color: "white", borderRadius: 16, padding: 24, display: "flex", flexDirection: "column", gap: 14 } },
+          React.createElement('div', { style: { fontSize: 12.5, fontWeight: 700, color: "#E7C977", letterSpacing: ".06em", textTransform: "uppercase" } }, "À préparer"),
+          React.createElement('div', { style: { fontSize: 18, fontWeight: 700 } }, lib(choisi)[0]),
+          React.createElement('ul', { style: { margin: 0, paddingLeft: 18, display: "flex", flexDirection: "column", gap: 8, fontSize: 14, color: "#D9D9E8", lineHeight: 1.5 } },
+            prep.map((l, i) => React.createElement('li', { key: i }, l)),
+            avecValidation(choisi) && React.createElement('li', { key: "val" }, "L'adresse e-mail du validateur (RH ou direction), qui confirmera la demande")),
+          delaiDe(choisi) && React.createElement('div', { style: { borderTop: "1px solid rgba(255,255,255,.15)", paddingTop: 14, fontSize: 13.5, color: "#D9D9E8" } },
+            "Délai habituel : ", React.createElement('b', { style: { color: "white" } }, delaiDe(choisi)), choisi.key === "installation" ? "" : " (du lundi au vendredi, 8 h – 19 h)"))
       );
     } else {
       content = React.createElement('div', { style: { maxWidth: 720 } },

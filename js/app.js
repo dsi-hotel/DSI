@@ -7643,7 +7643,10 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   const loadPlanning = async () => {
     setPlLoading(true); setPlErr("");
     try {
-      const d = await callAdminApi("/admin/planning-list", { start: plSemaine, end: plAjout(plSemaine, 6) });
+      const d = await Promise.race([
+        callAdminApi("/admin/planning-list", { start: plSemaine, end: plAjout(plSemaine, 6) }),
+        new Promise((_, ko) => setTimeout(() => ko(new Error("Le planning ne répond pas (plus de 25 s). Vérifiez la connexion puis touchez ↻ pour réessayer.")), 25000)),
+      ]);
       // Comptes admin masqués du planning (doublons) : nom affiché, comparé sans accents/casse.
       const PL_EXCLUS = ["jeremie beal"];
       const plNorm = (x) => String(x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();

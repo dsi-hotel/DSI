@@ -15,6 +15,7 @@ function Page_templates(ctx) {
       // ===== Présentation B : question guidée « Que souhaitez-vous faire ? » + encadré « À préparer » =====
       const LIBELLES = {
         arrivee: ["Une personne arrive dans l'hôtel", "Créer ses accès réseau, ses codes et sa boîte mail"],
+        creationmail: ["Une adresse mail à créer", "Boîte nominative, boîte partagée ou adresse supplémentaire"],
         suppression: ["Une personne quitte l'hôtel", "Désactiver ou supprimer son compte"],
         modifmail: ["Un compte ou un mot de passe à changer", "Messagerie, session Windows, nom affiché"],
         installation: ["Un programme à installer", "Sur un ou plusieurs ordinateurs, au créneau souhaité"],

@@ -338,6 +338,23 @@ function App() {
       ],
     },
     {
+      key: "creationmail", icon: "\u2709\uFE0F", titre: "Création adresse mail",
+      desc: "Nouvelle boîte mail (personne ou boîte partagée) ou adresse supplémentaire.",
+      cat: "Création de compte", prio: "Moyenne",
+      champs: [
+        { k: "typeBoite", label: "Type d'adresse", type: "radio", options: ["Boîte nominative (une personne)", "Boîte partagée (ex. reception@…)", "Adresse supplémentaire (alias d'une boîte existante)"], req: true },
+        { k: "nom", label: "Pour qui ou pour quel usage ? (nom et prénom, ou service)", req: true },
+        { k: "mailACreer", label: "Adresse mail à créer", req: true },
+        { k: "telMfa", label: "Numéro de téléphone pour le MFA", type: "tel", showIfEquals: { typeBoite: "Boîte nominative (une personne)" }, req: true },
+        { k: "membres", label: "Personnes qui doivent avoir accès à la boîte partagée (une par ligne)", type: "textarea", showIfEquals: { typeBoite: "Boîte partagée (ex. reception@…)" }, req: true },
+        { k: "boiteExistante", label: "Boîte existante qui recevra les mails de cette adresse", showIfEquals: { typeBoite: "Adresse supplémentaire (alias d'une boîte existante)" }, req: true },
+        { k: "groupesMail", label: "Groupes de distribution et boîtes partagées à inclure", type: "textarea" },
+        { k: "dateSouhaitee", label: "Date souhaitée", type: "date" },
+        { k: "remarque", label: "Remarque / précision", type: "textarea" },
+        { k: "validateurEmail", label: "Email du validateur (RH / direction)", type: "validation", req: true },
+      ],
+    },
+    {
       key: "suppression", icon: "\uD83D\uDDD1\uFE0F", titre: "Suppression de compte",
       desc: "Demande de désactivation / suppression d'un compte (départ).",
       cat: "Création de compte", prio: "Haute",

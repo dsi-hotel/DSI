@@ -1860,13 +1860,35 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   const adminApiReady = ADMIN_API_URL && !ADMIN_API_URL.includes("VOTRE-WORKER");
 
   const callAdminApi = async (path, payload) => {
-    const { data: sessionData } = await sb.auth.getSession();
-    const token = sessionData.session?.access_token;
-    const res = await fetch(ADMIN_API_URL + path, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify(payload),
-    });
+    // 1) Jeton de session. Sur iPhone, getSession() peut rester bloqué (verrou interne de Supabase) :
+    //    on ne l'attend pas plus de 6 s, puis on relit directement le jeton enregistré par le navigateur.
+    let token = null;
+    try {
+      const r = await Promise.race([sb.auth.getSession(), new Promise(ok => setTimeout(() => ok(null), 6000))]);
+      token = r && r.data && r.data.session ? r.data.session.access_token : null;
+    } catch (e) {}
+    if (!token) {
+      try {
+        const cle = Object.keys(localStorage).find(k => /^sb-.*-auth-token$/.test(k));
+        const st = cle ? JSON.parse(localStorage.getItem(cle) || "null") : null;
+        token = (st && (st.access_token || (st.currentSession && st.currentSession.access_token))) || null;
+      } catch (e) {}
+    }
+    if (!token) throw new Error("Session de connexion introuvable sur cet appareil : déconnectez-vous puis reconnectez-vous.");
+    // 2) Appel du serveur, 30 s maximum
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const minuteur = ctrl ? setTimeout(() => ctrl.abort(), 30000) : null;
+    let res;
+    try {
+      res = await fetch(ADMIN_API_URL + path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify(payload),
+        signal: ctrl ? ctrl.signal : undefined,
+      });
+    } catch (e) {
+      throw new Error(e && e.name === "AbortError" ? "Le serveur du portail n'a pas répondu en 30 s (étape : serveur)." : "Serveur du portail injoignable (étape : réseau) : " + (e.message || e));
+    } finally { if (minuteur) clearTimeout(minuteur); }
     let data;
     try {
       data = await res.json();
@@ -7643,10 +7665,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   const loadPlanning = async () => {
     setPlLoading(true); setPlErr("");
     try {
-      const d = await Promise.race([
-        callAdminApi("/admin/planning-list", { start: plSemaine, end: plAjout(plSemaine, 6) }),
-        new Promise((_, ko) => setTimeout(() => ko(new Error("Le planning ne répond pas (plus de 25 s). Vérifiez la connexion puis touchez ↻ pour réessayer.")), 25000)),
-      ]);
+      const d = await callAdminApi("/admin/planning-list", { start: plSemaine, end: plAjout(plSemaine, 6) });
       // Comptes admin masqués du planning (doublons) : nom affiché, comparé sans accents/casse.
       const PL_EXCLUS = ["jeremie beal"];
       const plNorm = (x) => String(x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();

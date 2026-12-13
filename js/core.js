@@ -588,6 +588,11 @@ const OFFICE_EXTS = ["doc", "docx", "xls", "xlsx", "ppt", "pptx"];
 const plYmd = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 const plLundi = (d) => { const x = new Date(d); x.setHours(12, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return plYmd(x); };
 const plAjout = (s, n) => { const d = new Date(s + "T12:00:00"); d.setDate(d.getDate() + n); return plYmd(d); };
+// Semaine affichée par défaut : la semaine en cours, ou la suivante le samedi et le dimanche
+// (sinon, week-end masqué, le planning s'ouvrait sur une semaine déjà passée).
+const plSemaineCourante = () => { const d = new Date(), wd = d.getDay(); return wd === 0 || wd === 6 ? plAjout(plLundi(d), 7) : plLundi(d); };
+// Jour affiché par défaut sur mobile : aujourd'hui, ou le lundi qui vient le week-end
+const plJourCourant = () => { const d = new Date(), wd = d.getDay(); return wd === 0 || wd === 6 ? plSemaineCourante() : plYmd(d); };
 const PL_COULEURS = ["#3182CE", "#38A169", "#D69E2E", "#805AD5", "#DD6B20", "#319795", "#D53F8C", "#718096"];
 const urlTelechargement = (f) => f.file_url + (f.file_url.includes("?") ? "&" : "?") + "download=" + encodeURIComponent(f.file_name || "fichier");
 const urlApercu = (f) => {

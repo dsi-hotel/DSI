@@ -5962,7 +5962,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   const [hcStatut, setHcStatut] = useState("");
   const [hcOpenId, setHcOpenId] = useState(null);
   // ----- Planning d'équipe (calendrier Outlook partagé) -----
-  const [plSemaine, setPlSemaine] = useState(() => plLundi(new Date()));
+  const [plSemaine, setPlSemaine] = useState(() => plSemaineCourante());
   const [plData, setPlData] = useState({ equipe: [], evenements: [], boite: "" });
   const [plLoading, setPlLoading] = useState(false);
   const [plErr, setPlErr] = useState("");

@@ -68,7 +68,7 @@ function Page_planning(ctx) {
         ),
         // Actions
         React.createElement('div', { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 12 } },
-          React.createElement('button', { onClick: () => { setPlSemaine(plLundi(new Date())); setPlJourM(auj); }, style: btnS }, "Aujourd'hui"),
+          React.createElement('button', { onClick: () => { setPlSemaine(plSemaineCourante()); setPlJourM(plJourCourant()); }, style: btnS }, "Aujourd'hui"),
           React.createElement('label', { style: { fontSize: 12, color: "#555", display: "flex", alignItems: "center", gap: 5, cursor: "pointer" } },
             React.createElement('input', { type: "checkbox", checked: plWeekend, onChange: e => setPlWeekend(e.target.checked) }), "Week-end"),
           React.createElement('button', { onClick: loadPlanning, style: btnS, disabled: plLoading, "aria-label": "Actualiser" }, plLoading ? "…" : "↻"),
@@ -108,7 +108,7 @@ function Page_planning(ctx) {
       ),
       React.createElement('div', { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 12 } },
         React.createElement('button', { onClick: () => setPlSemaine(plAjout(plSemaine, -7)), style: btnS }, "◀"),
-        React.createElement('button', { onClick: () => setPlSemaine(plLundi(new Date())), style: btnS }, "Aujourd'hui"),
+        React.createElement('button', { onClick: () => setPlSemaine(plSemaineCourante()), style: btnS }, "Aujourd'hui"),
         React.createElement('button', { onClick: () => setPlSemaine(plAjout(plSemaine, 7)), style: btnS }, "▶"),
         React.createElement('span', { style: { fontSize: 14, fontWeight: 600, color: "#1a1a3e", marginLeft: 6 } }, "Semaine du " + fmtJour(plSemaine) + " au " + fmtJour(plAjout(plSemaine, nbJours - 1))),
         React.createElement('label', { style: { marginLeft: isMobile ? 0 : "auto", fontSize: 12, color: "#555", display: "flex", alignItems: "center", gap: 5, cursor: "pointer" } },

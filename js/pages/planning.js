@@ -75,6 +75,9 @@ function Page_planning(ctx) {
           React.createElement('button', { onClick: () => plOuvrirNouveau(jourSel, null), style: { ...btnS, marginLeft: "auto", background: G, border: "none", color: "#111", fontWeight: 600 } }, "+ Nouveau RDV")
         ),
         plErr && React.createElement('div', { style: { background: "#FDECEC", border: "1px solid #F5B5B5", color: "#C53030", borderRadius: 8, padding: "10px 12px", fontSize: 12.5, marginBottom: 12 } }, plErr),
+        // Pendant le chargement (le planning est lu dans Outlook, quelques secondes) : un message plutôt qu'un écran vide
+        plLoading && !(plData.equipe || []).length && React.createElement('div', { style: { background: "white", border: "1px solid #E8E8F0", borderRadius: 10, padding: "22px 14px", textAlign: "center", fontSize: 13.5, color: "#666" } }, "⏳ Chargement du planning depuis Outlook…"),
+        !plLoading && !plErr && !(plData.equipe || []).length && React.createElement('div', { style: { background: "white", border: "1px solid #E8E8F0", borderRadius: 10, padding: "22px 14px", textAlign: "center", fontSize: 13.5, color: "#666" } }, "Le planning n'a pas pu être chargé. Touchez ↻ pour réessayer."),
         // Une carte par technicien
         React.createElement('div', { style: { display: "flex", flexDirection: "column", gap: 8, opacity: plLoading ? 0.6 : 1 } },
           lignes.map(l => {

@@ -117,20 +117,20 @@ function dsiGetSound() { try { return localStorage.getItem("dsi-sound") === "off
 function dsiSetSound(on) { try { localStorage.setItem("dsi-sound", on ? "on" : "off"); } catch (e) {} }
 const SUPPORT_EMAIL = "support@dsihotel.com";
 const TEAM_EMAIL = "team@dsihotel.fr";
-const EMAIL_API_URL = "https://dsi-hotel-api-v2.jeremie-beal.workers.dev/send";
+const EMAIL_API_URL = "https://api.dsihotel.com/send";
 // Worker dédié CheckCentral (statuts de backup). Ajuster l'URL après déploiement
 // du Worker "dsi-hotel-checkcentral" si le sous-domaine diffère.
-const CHECKCENTRAL_API_URL = "https://dsi-hotel-checkcentral.jeremie-beal.workers.dev/status";
+const CHECKCENTRAL_API_URL = "https://api-sauvegardes.dsihotel.com/status";
 // Worker de supervision Sophos Central (ajuster l'URL après déploiement si le sous-domaine diffère).
-const SOPHOS_API_URL = "https://dsi-hotel-sophos.jeremie-beal.workers.dev";
+const SOPHOS_API_URL = "https://api-sophos.dsihotel.com";
 // Worker de blocage d'expéditeurs frauduleux (Tenant Allow/Block List Microsoft 365).
-const BLOCAGE_API_URL = "https://dsi-hotel-blocage.jeremie-beal.workers.dev";
+const BLOCAGE_API_URL = "https://api-blocage.dsihotel.com";
 // Worker de l'agent Claude des tickets (brouillons de réponse + état du PC via NinjaOne, compte « agent »).
-const AGENT_API_URL = "https://dsi-hotel-agent.jeremie-beal.workers.dev";
+const AGENT_API_URL = "https://api-agent.dsihotel.com";
 // Worker de création des boîtes Microsoft 365 (provisioning). Ajuster l'URL après déploiement si le sous-domaine diffère.
-const PROVISIONING_API_URL = "https://dsi-hotel-provisioning.jeremie-beal.workers.dev";
+const PROVISIONING_API_URL = "https://api-provisioning.dsihotel.com";
 // Worker d'inventaire serveurs depuis NinjaOne (lecture seule côté NinjaOne, client API « monitoring »).
-const INVENTAIRE_API_URL = "https://dsi-hotel-inventaire.jeremie-beal.workers.dev";
+const INVENTAIRE_API_URL = "https://api-inventaire.dsihotel.com";
 // Console NinjaOne (liens vers la fiche d'un appareil) et portail de support HPE.
 const NINJA_CONSOLE_URL = "https://dsihotel.rmmservice.eu";
 const HPE_SUPPORT_URL = "https://support.hpe.com/connect/s/?language=fr";
@@ -263,7 +263,7 @@ const SignatureBlock = () => React.createElement('div', {
     React.createElement('div', { style: { fontSize: 11, color: "#555" } }, SIGN_PORTAIL_TEXTE)
   )
 );
-const ADMIN_API_URL = "https://dsi-hotel-api-v2.jeremie-beal.workers.dev";
+const ADMIN_API_URL = "https://api.dsihotel.com";
 
 // Nettoyage minimal du HTML des réponses types avant affichage/envoi :
 // on ne garde que des balises sûres (mise en forme + images + liens).

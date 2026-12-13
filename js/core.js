@@ -542,9 +542,14 @@ async function lienFichier(u) {
   return l && l.url ? l.url : u;
 }
 
+// Verrou de session : Supabase protège la session par un verrou du navigateur (navigator.locks).
+// Sur iPhone (Safari / appli installée), ce verrou peut rester bloqué après une mise en veille,
+// et TOUTES les lectures de la base restent alors en « Chargement… » (planning, sauvegardes…).
+// On le remplace par un verrou simple qui ne bloque jamais (un seul onglet actif en pratique).
+const SB_VERROU = (nom, delai, fn) => fn();
 const sb = APERCU_CLIENT
-  ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { storage: window.sessionStorage, storageKey: "dsi-apercu-client", detectSessionInUrl: false }, global: { fetch: fetchAvecLiensSignes } })
-  : window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { global: { fetch: fetchAvecLiensSignes } });
+  ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { storage: window.sessionStorage, storageKey: "dsi-apercu-client", detectSessionInUrl: false, lock: SB_VERROU }, global: { fetch: fetchAvecLiensSignes } })
+  : window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { lock: SB_VERROU }, global: { fetch: fetchAvecLiensSignes } });
 const APERCU_DEMO_EMAIL = "demo.client@dsihotel.fr";
 // Onglet d'aperçu : connexion au compte de démonstration avec le jeton à usage unique
 // transmis dans l'URL (#th=…), puis effacement du jeton de la barre d'adresse.

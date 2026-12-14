@@ -18,7 +18,7 @@ function Send {
 }
 # --- Fin en-tête ---
 <#
-Redémarre les services d'interface Opera d'un serveur (TPE / encodeurs, IHGWS).
+Redémarre les services d'interface d'un serveur (Opera : TPE / encodeurs, IHGWS ; Sage : WebServices100 pour Yooz).
 La liste des services dépend du serveur : seuls les serveurs déclarés ci-dessous sont acceptés, tout autre est refusé.
 Ordre : arrêt dans l'ordre de la liste, démarrage dans l'ordre inverse, puis contrôle 30 s plus tard.
 Exécuter en SYSTEM. Aucune fenêtre.
@@ -33,10 +33,15 @@ $Serveurs = @{
     # message Opera « Upload processor for IHGWS interface is not running »
     'VOCO-SRV-OPERA'  = @('Opera Interface for IHGWS')
     'WIN-JDJ43LET1HD' = @('Opera Interface for IHGWS')
+    # VOCO Paris Porte de Clichy : serveur Sage (nom NinjaOne VOCO-SRV-SAGE) — API Yooz <-> Sage
+    'VOCO-SRV-SAGE'   = @('WebServices100')
 }
+# Serveur Sage dont le nom Windows diffère du nom NinjaOne : reconnu par la présence du service WebServices100
+$SignatureServices = @('WebServices100')
 $TimeoutSec = 60
 
 $liste = $Serveurs[$env:COMPUTERNAME.ToUpper()]
+if (-not $liste) { foreach ($n in $SignatureServices) { if (Get-Service -Name $n -ErrorAction SilentlyContinue) { $liste = @($n); break } } }
 if (-not $liste) { $R.status = 'refuse'; $R.problems += "Machine $env:COMPUTERNAME non prévue dans ce script : rien n'a été fait"; Send; exit 0 }
 
 # Services présents ?

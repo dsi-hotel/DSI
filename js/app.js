@@ -2963,7 +2963,8 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   const [rhAtteste, setRhAtteste] = useState({});        // demande reçue par mail : validation RH attestée par le technicien (par ticket)
   const [mailFaire, setMailFaire] = useState(true);
   // Demande du formulaire « Arrivée collaborateur », ou reprise de poste demandée par mail et remplie par Oscar
-  const estTicketArrivee = (t) => !!t && (/Arrivée collaborateur/i.test(String(t.subject || "")) || t.form_tpl === "arrivee" || !!(t.donnees_formulaire && t.donnees_formulaire.template === "arrivee"));
+  const estTicketArrivee = (t) => !!t && (/Arrivée collaborateur/i.test(String(t.subject || "")) || t.form_tpl === "arrivee" || !!(t.donnees_formulaire && t.donnees_formulaire.template === "arrivee")
+    || t.form_tpl === "creationmail" || /Création adresse mail/i.test(String(t.subject || "")));
 
   const callProvisioning = async (route, payload) => {
     const { data: s } = await sb.auth.getSession();
@@ -3470,8 +3471,10 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
       sectionAd.push(note("⏳ Oscar lit l'AD sur " + ((fiche.ad_resultat && fiche.ad_resultat.serveur) || "le contrôleur de domaine") + " (lecture seule)…", "#8A6D1F", "#FFFBEB", "a-l"));
       if (Date.now() - new Date(fiche.maj_le).getTime() > 10 * 60000) sectionAd.push(React.createElement('button', { key: "a-r", onClick: () => preparerFicheAd(t), disabled: provBusy, style: petitBtn }, "Pas de réponse : relancer la lecture"));
     } else if (fiche.statut === "sans_ad" || fiche.statut === "erreur") {
-      sectionAd.push(note((fiche.statut === "sans_ad" ? "ℹ️ Pas de compte AD automatique : " : "❌ ") + (fiche.erreur || ""), fiche.statut === "sans_ad" ? "#5A6B85" : "#C53030", fiche.statut === "sans_ad" ? "#EEF2F8" : "#FDECEC", "a-e"));
-      sectionAd.push(React.createElement('button', { key: "a-r", onClick: () => preparerFicheAd(t), disabled: provBusy, style: petitBtn }, "Relancer la lecture de l'AD"));
+      const mailSeul = fiche.proposition && fiche.proposition.mode === "mail_seul";
+      if (mailSeul) sectionAd.push(note("ℹ️ Demande « Création adresse mail » : seule la boîte Microsoft 365 est créée, pas de compte Windows.", "#5A6B85", "#EEF2F8", "a-e"));
+      else sectionAd.push(note((fiche.statut === "sans_ad" ? "ℹ️ Pas de compte AD automatique : " : "❌ ") + (fiche.erreur || ""), fiche.statut === "sans_ad" ? "#5A6B85" : "#C53030", fiche.statut === "sans_ad" ? "#EEF2F8" : "#FDECEC", "a-e"));
+      if (!mailSeul) sectionAd.push(React.createElement('button', { key: "a-r", onClick: () => preparerFicheAd(t), disabled: provBusy, style: petitBtn }, "Relancer la lecture de l'AD"));
     } else if (fiche.statut === "prete" && lecture && a) {
       adPret = true;
       const groupesDispo = (lecture.groupes || []);

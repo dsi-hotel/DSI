@@ -2100,7 +2100,13 @@ function estReprise(t) {
   const mots = s => provLocal(s).split(".").filter(Boolean).sort().join(".");
   return !(ancien && mots(f.compteAModifier) === mots(f.nom));
 }
-const estCircuitProv = (t) => estArriveeNouveau(t) || estReprise(t);
+// Formulaire « Création adresse mail » (boîte nominative) : boîte Microsoft 365 seule, sans compte Windows
+function estCreationMail(t) {
+  const f = provFormulaire(t);
+  if (!(f.template === "creationmail" || /Création adresse mail/i.test(String(t.subject || "")))) return false;
+  return !/partag/i.test(String(f.typeBoite || ""));
+}
+const estCircuitProv = (t) => estArriveeNouveau(t) || estReprise(t) || estCreationMail(t);
 
 // Identité calculée depuis le formulaire (avant toute lecture de l'AD)
 function provIdentite(f) {
@@ -2388,13 +2394,19 @@ function provPropositionLocal(fiche, lecture) {
 async function provPreparer(env, ticketId) {
   const { t, hotel } = await chargerTicket(env, ticketId);
   const reprise = estReprise(t);
-  if (!estArriveeNouveau(t) && !reprise) return { ok: false, erreur: "Ce ticket n'est pas une demande « Arrivée collaborateur » (nouveau compte ou reprise de poste)." };
+  const mailSeul = estCreationMail(t);
+  if (!estArriveeNouveau(t) && !reprise && !mailSeul) return { ok: false, erreur: "Ce ticket n'est pas une demande « Arrivée collaborateur » (nouveau compte ou reprise de poste) ni « Création adresse mail »." };
   const avant = await provFiche(env, t.id);
   if (avant && avant.decision) return { ok: false, erreur: "Une décision a déjà été prise sur cette fiche." };
   const f = provFormulaire(t);
   const id = reprise ? provIdentiteReprise(f) : provIdentite(f);
   const base = { hotel_id: t.hotel_id || null, proposition: id, ad_lecture: null, ad_lu_le: null, ad_jeton: null, erreur: null };
   if (!hotel) { await provMajFiche(env, t.id, { ...base, statut: "erreur", erreur: "Ticket non rattaché à un établissement" }); return { ok: false, erreur: "Ticket non rattaché à un établissement" }; }
+  // « Création adresse mail » : aucune lecture de l'AD, seule la boîte Microsoft 365 est créée
+  if (mailSeul) {
+    await provMajFiche(env, t.id, { ...base, proposition: { ...id, mode: "mail_seul" }, statut: "sans_ad", erreur: "Création d'adresse mail seule : pas de compte Windows à créer." });
+    return { ok: true, statut: "sans_ad", mailSeul: true };
+  }
   // Reprise sur un PC cité, hôtel sans contrôleur de domaine : reprise d'un compte LOCAL du PC
   if (reprise && /^\d+$/.test(String(f.posteDeviceId || ""))) {
     try {
@@ -2542,7 +2554,7 @@ async function provValider(env, body, auth) {
   const lecture = fiche.ad_lecture || null;
   const c = body.compte || {};
   const faireAd = !!(c.ad && fiche.statut === "prete" && lecture);
-  const faireMail = !!body.mail && f.creerMail === true;
+  const faireMail = !!body.mail && (f.creerMail === true || estCreationMail(t));
   if (!faireAd && !faireMail) return { status: 400, body: { error: "Rien à créer : ni compte AD (fiche non prête ou décochée), ni boîte mail demandée." } };
 
   let compte = null;

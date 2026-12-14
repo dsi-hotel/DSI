@@ -184,6 +184,10 @@ function lireFormulaire(ticket) {
 function estArrivee(ticket, form) {
   return (form && form.template === "arrivee") || /Arrivée collaborateur/i.test(String(ticket.subject || ""));
 }
+// Formulaire « Création adresse mail » : une boîte Microsoft 365 (nominative), sans compte Windows
+function estCreationMail(ticket, form) {
+  return (form && form.template === "creationmail") || /Création adresse mail/i.test(String(ticket.subject || ""));
+}
 // Reprise de poste : « Modification » avec un compte à reprendre (ancien) et un nouveau collaborateur
 function estReprise(ticket, form) {
   if (!estArrivee(ticket, form) || String((form && form.typeDemande) || "") !== "Modification") return false;
@@ -394,7 +398,9 @@ async function contexteTicket(env, ticketId) {
 
   const blocages = [];
   const reprise = estReprise(ticket, form);
-  if (!estArrivee(ticket, form)) blocages.push("Ce ticket n'est pas une demande « Arrivée collaborateur ».");
+  const mailSeul = estCreationMail(ticket, form);
+  if (mailSeul) { if (/partag/i.test(String(form.typeBoite || ""))) blocages.push("Boîte partagée : à créer dans Exchange (non automatisé pour l'instant)."); }
+  else if (!estArrivee(ticket, form)) blocages.push("Ce ticket n'est pas une demande « Arrivée collaborateur » ni « Création adresse mail ».");
   else if (reprise) { /* reprise de poste : traitée par /provisioning/reprendre */ }
   else if (form.typeDemande && form.typeDemande !== "Nouveau compte") blocages.push("Demande de modification : traitement manuel (non automatisé pour l'instant).");
   else if (form.creerMail !== true) blocages.push("Aucune création d'adresse mail n'est demandée dans ce formulaire.");

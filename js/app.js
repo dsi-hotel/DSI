@@ -5753,7 +5753,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
     ], payantes.map(l => [l.nom + (l.essai ? " (essai)" : "") + (l.statut && l.statut !== "Enabled" ? " — " + l.statut : ""), l.total, l.attribuees, l.disponibles, fmtD(l.prochaineEcheance)]));
 
     const alertes = (d.alertes || []).filter(a => a.niveau !== "info" || a.type === "dispo");
-    if (alertes.length) tableau("Points à vérifier", [{ l: "Constat", w: W }], alertes.map(a => [a.texte]));
+    if (false && alertes.length) tableau("Points à vérifier", [{ l: "Constat", w: W }], alertes.map(a => [a.texte]));
 
     const lic = (d.utilisateurs || []).filter(u => u.nbPayantes > 0);
     tableau("Comptes avec licence (" + lic.length + ")", [

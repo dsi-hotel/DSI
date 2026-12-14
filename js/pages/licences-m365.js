@@ -121,13 +121,7 @@ function Page_licences_m365(ctx) {
                 payantesLm.length === 0 && React.createElement('tr', null, React.createElement('td', { colSpan: 6, style: { ...td, textAlign: "center", color: "#999" } }, "Aucune licence payante dans ce tenant.")))),
             gratuitesLm.length > 0 && React.createElement('div', { style: { fontSize: 11, color: "#AAA", marginTop: 8 } }, "Licences gratuites / d'essai Microsoft non comptées : " + gratuitesLm.map(l => l.nom).join(", ")))),
 
-        // Points à vérifier
-        (dLm.alertes || []).length > 0 && carte("🔎 Points à vérifier (" + dLm.alertes.length + ")",
-          (dLm.alertes || []).map((a, i) => {
-            const n = NIV[a.niveau] || NIV.info;
-            return React.createElement('div', { key: i, style: { display: "flex", gap: 8, alignItems: "flex-start", padding: "7px 10px", borderRadius: 7, background: n.bg, color: n.c, fontSize: 12.5, marginBottom: 5, lineHeight: 1.45 } },
-              React.createElement('span', null, n.i), React.createElement('span', null, a.texte));
-          })),
+        // (bloc « Points à vérifier » retiré à la demande — 14/12/2026)
 
         // Comptes
         carte("👤 Comptes",

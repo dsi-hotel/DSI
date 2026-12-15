@@ -68,6 +68,7 @@ function VeilleSecurite({ hotels, isMobile, profile, adminFromName, setVeilleNbU
   const [machines, setMachines] = React.useState([]);
   const [charge, setCharge] = React.useState(true);
   const [collecte, setCollecte] = React.useState("");     // "" | "en cours" | message
+  const [ninjaSync, setNinjaSync] = React.useState("");   // "" | "en cours" | message (relecture de l'inventaire NinjaOne)
   const [erreur, setErreur] = React.useState("");
   const [cat, setCat] = React.useState("all");
   const [soft, setSoft] = React.useState(null);
@@ -165,6 +166,21 @@ function VeilleSecurite({ hotels, isMobile, profile, adminFromName, setVeilleNbU
     setArticles(prev => prev.map(x => x.id === a.id ? { ...x, ...champs } : x));
     return true;
   };
+  // Relit l'inventaire NinjaOne de tous les hôtels (Worker dsi-hotel-inventaire, route /machines), puis recharge le tableau
+  const actualiserNinja = async () => {
+    setNinjaSync("en cours");
+    try {
+      const { data: { session } } = await sb.auth.getSession();
+      if (!session) throw new Error("Session expirée");
+      const r = await fetch(INVENTAIRE_API_URL + "/machines", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + session.access_token }, body: "{}" });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || ("HTTP " + r.status));
+      const m = await sb.from("machines").select("ninja_id,hotel_id,nom,type,os,os_build,en_ligne,maj_attente,maj_echec,maj_liste,log_attente,log_liste,maj_le");
+      if (!m.error) setMachines(m.data || []);
+      setNinjaSync("✓ Inventaire NinjaOne actualisé" + (d.machines != null ? " : " + d.machines + " machines relues" : "") + (d.erreurs && d.erreurs.length ? " (lecture partielle : " + d.erreurs.length + " erreur(s))" : "") + ".");
+      setTimeout(() => setNinjaSync(x => /^✓/.test(x) ? "" : x), 8000);
+    } catch (x) { setNinjaSync("❌ Actualisation NinjaOne impossible : " + (x.message || x)); }
+  };
   const traiter = async (a, oui) => { if (await majArticle(a, oui ? { traite_par: moi, traite_le: new Date().toISOString() } : { traite_par: null, traite_le: null })) montrer(oui ? "✔️ Marqué comme traité. Retrouvez-le dans « Traités »." : "Article remis dans la veille."); };
   const ajouterLogiciel = async () => {
     const nom = nouveauLog.trim(); if (!nom) return;
@@ -213,7 +229,10 @@ function VeilleSecurite({ hotels, isMobile, profile, adminFromName, setVeilleNbU
       e('div', { style: { marginTop: "auto" } }, actions(une, true))));
 
   const blocCve = e('div', null,
-    sect("CVE et nos machines (NinjaOne)", e('span', { style: { fontSize: 11.5, color: syncAncienne ? "#B7791F" : "#888" } }, "Inventaire NinjaOne du " + (syncMax ? veiDateH(syncMax) : "—") + (syncAncienne ? " ⚠ synchro ancienne" : ""))),
+    sect("CVE et nos machines (NinjaOne)", e('span', { style: { display: "inline-flex", gap: 8, alignItems: "center", flexWrap: "wrap" } },
+      e('span', { style: { fontSize: 11.5, color: syncAncienne ? "#B7791F" : "#888" } }, ninjaSync === "en cours" ? "⏳ Relecture de NinjaOne en cours (1 à 2 minutes)…" : "Inventaire NinjaOne du " + (syncMax ? veiDateH(syncMax) : "—") + (syncAncienne ? " ⚠ synchro ancienne" : "")),
+      btn(ninjaSync === "en cours" ? "⏳ Actualisation…" : "🔄 Actualiser NinjaOne", actualiserNinja, { disabled: ninjaSync === "en cours", title: "Relit toutes les machines de tous les hôtels dans NinjaOne (mises à jour en attente, logiciels, en ligne)" }))),
+    ninjaSync && ninjaSync !== "en cours" && e('div', { style: { background: /^❌/.test(ninjaSync) ? "#FDECEC" : "#E9F6EE", color: /^❌/.test(ninjaSync) ? "#C53030" : "#2F855A", borderRadius: 8, padding: "8px 12px", fontSize: 12.5, margin: "-4px 0 10px" } }, ninjaSync),
     e('div', { style: { ...carte, marginBottom: 22, overflowX: "auto" } },
       e('table', { style: { width: "100%", borderCollapse: "collapse", fontSize: 12.5 } },
         e('thead', null, e('tr', null, ["Produit", "Failles récentes", "Chez nous", "État", ""].map((h, i) => e('th', { key: i, style: { textAlign: "left", fontSize: 10.5, textTransform: "uppercase", letterSpacing: ".5px", color: "#6B7090", background: "#F7F7FB", padding: "9px 12px", borderBottom: "1px solid #E8E8F0" } }, h)))),

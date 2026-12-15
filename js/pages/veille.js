@@ -477,7 +477,7 @@ function VeilleInstaller({ objet, cible, ms, nomHotel, moi, fermer, cadre, btn, 
   const [etape, setEtape] = React.useState("choix");   // choix | envoi | fini
   const [log, setLog] = React.useState([]);
   const [res, setRes] = React.useState(null);
-  const TEST_N = 5, LOT_MAX = 150;
+  const TEST_N = 5, LOT_MAX = 40;   // Worker en offre gratuite : 50 appels sortants max par requête
   // Machines déjà envoyées à NinjaOne (même type) ces 7 derniers jours : écartées, pour que « relancer » passe au reste
   const [dejaEnvoyes, setDejaEnvoyes] = React.useState(new Set());
   const [inclureDeja, setInclureDeja] = React.useState(false);
@@ -494,7 +494,7 @@ function VeilleInstaller({ objet, cible, ms, nomHotel, moi, fermer, cadre, btn, 
     setEtape("envoi"); setLog(["Envoi de " + lot.length + " ordre(s) à NinjaOne…"]);
     const total = { acceptes: 0, refuses: 0, resultats: [] };
     try {
-      // Par paquets de 150 machines (limite du Worker)
+      // Par paquets de 40 machines (limite de 50 appels sortants par requête du Worker, offre gratuite)
       for (let i = 0; i < lot.length; i += LOT_MAX) {
         const paquet = lot.slice(i, i + LOT_MAX);
         const { data: { session } } = await sb.auth.getSession();

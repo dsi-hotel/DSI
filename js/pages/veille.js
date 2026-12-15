@@ -458,23 +458,38 @@ function VeilleInstaller({ objet, cible, ms, nomHotel, moi, fermer, cadre, btn, 
   const [etape, setEtape] = React.useState("choix");   // choix | envoi | fini
   const [log, setLog] = React.useState([]);
   const [res, setRes] = React.useState(null);
-  const TEST_N = 5;
-  const choisis = [...(avecPostes ? p : []), ...(avecServeurs ? s : [])].filter(m => m.en_ligne !== false);
+  const TEST_N = 5, LOT_MAX = 150;
+  // Machines déjà envoyées à NinjaOne (même type) ces 7 derniers jours : écartées, pour que « relancer » passe au reste
+  const [dejaEnvoyes, setDejaEnvoyes] = React.useState(new Set());
+  const [inclureDeja, setInclureDeja] = React.useState(false);
+  React.useEffect(() => {
+    sb.from("veille_installations").select("ninja_ids,acceptes").eq("type", cible === "software" ? "software" : "os").gte("cree_le", new Date(Date.now() - 7 * 86400000).toISOString())
+      .then(({ data }) => setDejaEnvoyes(new Set((data || []).flatMap(r => (r.ninja_ids || []).map(String)))), () => {});
+  }, []);
+  const tous = [...(avecPostes ? p : []), ...(avecServeurs ? s : [])].filter(m => m.en_ligne !== false);
+  const nbDeja = tous.filter(m => dejaEnvoyes.has(String(m.ninja_id))).length;
+  const choisis = inclureDeja ? tous : tous.filter(m => !dejaEnvoyes.has(String(m.ninja_id)));
   const horsLigne = [...(avecPostes ? p : []), ...(avecServeurs ? s : [])].filter(m => m.en_ligne === false).length;
   const lot = test ? choisis.slice(0, TEST_N) : choisis;
   const lancer = async () => {
     setEtape("envoi"); setLog(["Envoi de " + lot.length + " ordre(s) à NinjaOne…"]);
+    const total = { acceptes: 0, refuses: 0, resultats: [] };
     try {
-      const { data: { session } } = await sb.auth.getSession();
-      if (!session) throw new Error("Session expirée");
-      const r = await fetch(AGENT_API_URL + "/patch/apply", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + session.access_token },
-        body: JSON.stringify({ type: cible === "software" ? "software" : "os", ninja_ids: lot.map(m => m.ninja_id), objet }) });
-      if (r.status === 404) throw new Error("La route d'installation n'est pas encore active sur le Worker dsi-hotel-agent (mise à jour du Worker à déployer).");
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
-      setRes(j);
-      setLog(l => [...l, ...(j.resultats || []).map(x => (x.ok ? "✓ " : "✗ ") + (ms.find(m => String(m.ninja_id) === String(x.id)) || {}).nom + (x.ok ? " → accepté" : " → " + (x.erreur || "refusé")))]);
-      try { await sb.from("veille_installations").insert({ cree_par: moi, objet, type: cible, ninja_ids: lot.map(m => m.ninja_id), acceptes: j.acceptes || 0, refuses: j.refuses || 0, detail: j }); } catch (x) {}
+      // Par paquets de 150 machines (limite du Worker)
+      for (let i = 0; i < lot.length; i += LOT_MAX) {
+        const paquet = lot.slice(i, i + LOT_MAX);
+        const { data: { session } } = await sb.auth.getSession();
+        if (!session) throw new Error("Session expirée");
+        const r = await fetch(AGENT_API_URL + "/patch/apply", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + session.access_token },
+          body: JSON.stringify({ type: cible === "software" ? "software" : "os", ninja_ids: paquet.map(m => m.ninja_id), objet }) });
+        if (r.status === 404) throw new Error("La route d'installation n'est pas encore active sur le Worker dsi-hotel-agent (mise à jour du Worker à déployer).");
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+        total.acceptes += j.acceptes || 0; total.refuses += j.refuses || 0; total.resultats.push(...(j.resultats || []));
+        setRes({ ...total });
+        setLog(l => [...l, ...(j.resultats || []).map(x => (x.ok ? "✓ " : "✗ ") + (ms.find(m => String(m.ninja_id) === String(x.id)) || {}).nom + (x.ok ? " → accepté" : " → " + (x.erreur || "refusé")))]);
+        try { await sb.from("veille_installations").insert({ cree_par: moi, objet, type: cible, ninja_ids: paquet.map(m => m.ninja_id), acceptes: j.acceptes || 0, refuses: j.refuses || 0, detail: j }); } catch (x) {}
+      }
       setEtape("fini");
     } catch (x) { setLog(l => [...l, "❌ " + (x.message || x)]); setEtape("fini"); }
   };
@@ -492,8 +507,11 @@ function VeilleInstaller({ objet, cible, ms, nomHotel, moi, fermer, cadre, btn, 
       avecServeurs && e('div', { style: { background: "#FDECEC", borderRadius: 8, padding: "9px 12px", fontSize: 12, color: "#C53030", margin: "6px 0" } }, "⚠ Les serveurs peuvent redémarrer pendant l'installation. À lancer hors service (le soir), jamais en pleine journée sur un serveur Opera / réception."),
       e('div', { style: { background: "#FFF8EC", borderRadius: 8, padding: "9px 12px", fontSize: 12, color: "#8a5a10", lineHeight: 1.5, margin: "10px 0" } },
         "NinjaOne installe les mises à jour approuvées par la politique de chaque machine. Une machine qui attend un redémarrage n'installe rien tant qu'elle n'a pas redémarré.",
-        horsLigne ? " " + horsLigne + " machine(s) hors ligne sont écartées." : ""),
+        horsLigne ? " " + horsLigne + " machine(s) hors ligne sont écartées." : "",
+        nbDeja && !inclureDeja ? " " + nbDeja + " machine(s) déjà envoyées ces 7 derniers jours sont écartées." : ""),
+      nbDeja > 0 && e('label', { style: { fontSize: 12.5, color: "#555", display: "flex", gap: 8, alignItems: "flex-start", cursor: "pointer", marginBottom: 6 } },
+        e('input', { type: "checkbox", checked: inclureDeja, onChange: () => setInclureDeja(!inclureDeja) }), "Renvoyer aussi aux " + nbDeja + " machine(s) déjà envoyées cette semaine"),
       e('label', { style: { fontSize: 12.5, color: "#555", display: "flex", gap: 8, alignItems: "flex-start", cursor: "pointer" } },
-        e('input', { type: "checkbox", checked: test, onChange: () => setTest(!test) }), "Commencer par un groupe test (" + TEST_N + " premières machines), puis relancer pour le reste")),
+        e('input', { type: "checkbox", checked: test, onChange: () => setTest(!test) }), "Groupe test : seulement " + TEST_N + " machines (décocher pour envoyer aux " + choisis.length + ")")),
     [btn("Annuler", fermer), btn("Confirmer l'installation (" + lot.length + " machine" + (lot.length > 1 ? "s" : "") + ")", lancer, { or: true, disabled: !lot.length })]);
 }

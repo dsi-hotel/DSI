@@ -3294,6 +3294,57 @@ async function routePatchApply(env, body, auth) {
   return { status: 200, body: { acceptes, refuses: resultats.length - acceptes, resultats } };
 }
 
+/* ====== Veille et sécurité : message à l'écran des postes (script NinjaOne « IA-Message-Ecran », agent_scripts.cle = message_ecran) ======
+   POST /message/diffuser { message, ninja_ids: [ids NinjaOne] } — postes de travail uniquement (jamais de serveur),
+   au plus 30 par appel (Worker en offre gratuite : 50 appels sortants par requête ; la page envoie par paquets).
+   Réservé aux administrateurs DSI Hotel avec double authentification. */
+const DIFFUSION_MAX = 30;
+async function routeMessageDiffuser(env, body, auth) {
+  if (auth.aal !== "aal2") return { status: 403, body: { error: "Double authentification (MFA) requise pour envoyer un message aux postes." } };
+  const message = String(body.message || "").replace(/\r/g, "").trim();
+  if (!message) return { status: 400, body: { error: "Message vide." } };
+  if (message.length > 600) return { status: 400, body: { error: "Message trop long (600 caractères maximum)." } };
+  const ids = [...new Set((Array.isArray(body.ninja_ids) ? body.ninja_ids : []).map(x => String(x).replace(/[^0-9]/g, "")).filter(Boolean))];
+  if (!ids.length) return { status: 400, body: { error: "Aucun poste sélectionné." } };
+  if (ids.length > DIFFUSION_MAX) return { status: 400, body: { error: "Trop de postes en une fois (" + ids.length + ", maximum " + DIFFUSION_MAX + ")." } };
+  // Seulement des postes connus de l'inventaire du portail
+  const connues = await sbJson(env, "machines?select=ninja_id,type&ninja_id=in.(" + ids.join(",") + ")").catch(() => []);
+  const postes = new Set((connues || []).filter(m => m.type === "Poste").map(m => String(m.ninja_id)));
+  const sc = ((await sbJson(env, "agent_scripts?cle=eq.message_ecran&actif=eq.true&select=*").catch(() => [])) || [])[0];
+  if (!sc) return { status: 500, body: { error: "Script « Message à l'écran » (message_ecran) absent ou inactif dans agent_scripts." } };
+  const trouve = scriptDuCatalogue(await catalogueNinja(env), sc);
+  if (trouve.erreur) return { status: 502, body: { error: trouve.erreur } };
+  const base = String(env.AGENT_URL || AGENT_URL_DEFAUT).trim().replace(/\/+$/, "");
+  const msgB64 = bytesToB64(new TextEncoder().encode(message));
+  const runAs = sc.run_as === "loggedonuser" ? "loggedonuser" : "system";
+  const plan = ids.map(id => ({ id, poste: postes.has(id), jeton: nouveauJeton() }));
+  const aLancer = plan.filter(p => p.poste);
+  // Jetons enregistrés AVANT le lancement : /callback n'accepte que des jetons attendus (aucun ticket rattaché)
+  if (aLancer.length) await sbJson(env, "agent_resultats", { method: "POST", headers: { Prefer: "return=minimal" },
+    body: JSON.stringify(aLancer.map(p => ({ jeton: p.jeton, cle: sc.cle, ticket_id: null, device_id: p.id }))) });
+  let g = await ninjaToken(env);
+  const resultats = [];
+  for (const p of plan) {
+    if (!p.poste) { resultats.push({ id: p.id, ok: false, erreur: "pas un poste de l'inventaire" }); continue; }
+    const lancer = jt => fetch(jt.host + "/v2/device/" + encodeURIComponent(p.id) + "/script/run", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + jt.token, "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ type: "SCRIPT", id: trouve.id, runAs, parameters: `-Callback ${base}/callback -Token ${p.jeton} -MessageB64 ${msgB64}` }),
+    });
+    let res = await lancer(g);
+    if (res.status === 401) { ninjaCache = null; g = await ninjaToken(env); res = await lancer(g); }
+    if (res.ok) resultats.push({ id: p.id, ok: true });
+    else {
+      const txt = await res.text().catch(() => "");
+      resultats.push({ id: p.id, ok: false, erreur: "NinjaOne " + res.status + " " + txt.slice(0, 120) });
+      if (res.status === 401 || res.status === 403) break;
+    }
+  }
+  const acceptes = resultats.filter(r => r.ok).length;
+  console.log("Veille : message à l'écran envoyé par " + auth.nom + " à " + ids.length + " poste(s), " + acceptes + " accepté(s)");
+  return { status: 200, body: { acceptes, refuses: resultats.length - acceptes, resultats } };
+}
+
 /* ================================= Routeur ================================= */
 
 const ROUTES = {
@@ -3315,6 +3366,7 @@ const ROUTES = {
   "/m365/diagnostic": (env, body) => routeM365Diagnostic(env, body),
   "/audit/actualiser": (env, body) => routeAuditActualiser(env, body),
   "/patch/apply": (env, body, auth) => routePatchApply(env, body, auth),
+  "/message/diffuser": (env, body, auth) => routeMessageDiffuser(env, body, auth),
   "/rapport-quotidien": async (env) => ({ status: 200, body: await envoyerRapportQuotidien(env, new Date()) }),
   "/auto-passage": async (env, body) => {
     if (body.ticketId && !uuidValide(body.ticketId)) return { status: 400, body: { error: "ticketId invalide" } };

@@ -229,7 +229,9 @@ function VeilleSecurite({ hotels, isMobile, profile, adminFromName, setVeilleNbU
       e('div', { style: { marginTop: "auto" } }, actions(une, true))));
 
   const blocCve = e('div', null,
-    sect("CVE et nos machines (NinjaOne)", e('span', { style: { display: "inline-flex", gap: 8, alignItems: "center", flexWrap: "wrap" } },
+    sect(e(React.Fragment, null, "CVE et nos machines (NinjaOne)",
+      e('span', { style: { textTransform: "none", letterSpacing: 0, marginLeft: 12 } }, btn("📢 Message aux utilisateurs", () => setModal({ type: "message" }), { or: true, title: "Afficher un message à l'écran des postes (script NinjaOne IA-Message-Ecran)" }))),
+      e('span', { style: { display: "inline-flex", gap: 8, alignItems: "center", flexWrap: "wrap" } },
       e('span', { style: { fontSize: 11.5, color: syncAncienne ? "#B7791F" : "#888" } }, ninjaSync === "en cours" ? "⏳ Relecture de NinjaOne en cours (1 à 2 minutes)…" : "Inventaire NinjaOne du " + (syncMax ? veiDateH(syncMax) : "—") + (syncAncienne ? " ⚠ synchro ancienne" : "")),
       btn(ninjaSync === "en cours" ? "⏳ Actualisation…" : "🔄 Actualiser NinjaOne", actualiserNinja, { disabled: ninjaSync === "en cours", title: "Relit toutes les machines de tous les hôtels dans NinjaOne (mises à jour en attente, logiciels, en ligne)" }))),
     ninjaSync && ninjaSync !== "en cours" && e('div', { style: { background: /^❌/.test(ninjaSync) ? "#FDECEC" : "#E9F6EE", color: /^❌/.test(ninjaSync) ? "#C53030" : "#2F855A", borderRadius: 8, padding: "8px 12px", fontSize: 12.5, margin: "-4px 0 10px" } }, ninjaSync),
@@ -375,6 +377,7 @@ function VeilleSecurite({ hotels, isMobile, profile, adminFromName, setVeilleNbU
       fait: async (ref) => { fermer(); if (m.a) await majArticle(m.a, { ticket_ref: ref }); montrer("🎫 Ticket " + ref + " créé. Il est dans Support › Tickets."); } });
     if (m.type === "prevenir") return e(VeillePrevenir, { a: m.a, hotels, fermer, cadre, btn,
       fait: async (n) => { fermer(); await majArticle(m.a, { prevenus: n }); montrer("📣 Message envoyé à " + n + " hôtel" + (n > 1 ? "s" : "") + "."); } });
+    if (m.type === "message") return e(VeilleMessage, { postes: machines.filter(x => x.type === "Poste"), hotels, nomHotel, moi, fermer, cadre, btn });
     if (m.type === "installer") {
       const ms = (m.ms || majWin).filter(x => x.type !== "Hôte");
       return e(VeilleInstaller, { objet: m.objet, cible: m.cible || "os", ms, nomHotel, moi, fermer, cadre, btn, montrer });
@@ -533,4 +536,80 @@ function VeilleInstaller({ objet, cible, ms, nomHotel, moi, fermer, cadre, btn, 
       e('label', { style: { fontSize: 12.5, color: "#555", display: "flex", gap: 8, alignItems: "flex-start", cursor: "pointer" } },
         e('input', { type: "checkbox", checked: test, onChange: () => setTest(!test) }), "Groupe test : seulement " + TEST_N + " machines (décocher pour envoyer aux " + choisis.length + ")")),
     [btn("Annuler", fermer), btn("Confirmer l'installation (" + lot.length + " machine" + (lot.length > 1 ? "s" : "") + ")", lancer, { or: true, disabled: !lot.length })]);
+}
+
+// ---------- Fenêtre « Message aux utilisateurs » : message libre affiché à l'écran des postes (script NinjaOne IA-Message-Ecran) ----------
+// Worker dsi-hotel-agent, route /message/diffuser (postes uniquement, paquets de 30). Journal : veille_installations (type « message »).
+const VEI_MODELES = [
+  "⚠️ URGENT : merci de redémarrer votre PC dès que possible pour installer une mise à jour de sécurité.",
+  "Merci d'enregistrer votre travail : votre PC va redémarrer ce soir pour une mise à jour de sécurité.",
+  "⚠️ Attention : ne cliquez sur aucun lien dans les e-mails « Booking.com » ou « Expedia » reçus aujourd'hui. Prévenez DSI Hotel en cas de doute.",
+  "Une maintenance informatique est en cours. Merci de ne pas éteindre votre PC.",
+];
+function VeilleMessage({ postes, hotels, nomHotel, moi, fermer, cadre, btn }) {
+  const e = React.createElement;
+  const PAQUET = 30;
+  const [texte, setTexte] = React.useState("");
+  const [enLigneSeul, setEnLigneSeul] = React.useState(true);
+  const hotelsAvecPostes = [...new Set(postes.map(p => p.hotel_id))].map(id => ({ id, name: nomHotel(id) })).sort((a, b) => a.name.localeCompare(b.name));
+  const [coches, setCoches] = React.useState(() => new Set(hotelsAvecPostes.map(h => h.id)));
+  const [etape, setEtape] = React.useState("choix");   // choix | confirmer | envoi | fini
+  const [log, setLog] = React.useState([]);
+  const [tot, setTot] = React.useState({ ok: 0, ko: 0 });
+  const cibles = postes.filter(p => coches.has(p.hotel_id) && (!enLigneSeul || p.en_ligne !== false));
+  const nbHotels = new Set(cibles.map(p => p.hotel_id)).size;
+  const champ = { width: "100%", padding: "8px 10px", border: "1px solid #DDE0EA", borderRadius: 7, fontSize: 13, boxSizing: "border-box", fontFamily: "inherit" };
+  const envoyer = async () => {
+    setEtape("envoi"); setLog(["Envoi à " + cibles.length + " poste(s), par paquets de " + PAQUET + "…"]);
+    let ok = 0, ko = 0;
+    try {
+      for (let i = 0; i < cibles.length; i += PAQUET) {
+        const paquet = cibles.slice(i, i + PAQUET);
+        const { data: { session } } = await sb.auth.getSession();
+        if (!session) throw new Error("Session expirée");
+        const r = await fetch(AGENT_API_URL + "/message/diffuser", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + session.access_token },
+          body: JSON.stringify({ message: texte.trim(), ninja_ids: paquet.map(p => p.ninja_id) }) });
+        if (r.status === 404) throw new Error("La route d'envoi n'est pas encore active sur le Worker dsi-hotel-agent (mise à jour du Worker à déployer).");
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+        ok += j.acceptes || 0; ko += j.refuses || 0; setTot({ ok, ko });
+        const ko_ = (j.resultats || []).filter(x => !x.ok);
+        setLog(l => [...l, "Paquet " + (i / PAQUET + 1) + " : " + (j.acceptes || 0) + " affiché(s)" + (ko_.length ? ", " + ko_.length + " refusé(s)" : ""),
+          ...ko_.slice(0, 5).map(x => "  ✗ " + ((paquet.find(p => String(p.ninja_id) === String(x.id)) || {}).nom || x.id) + " → " + (x.erreur || "refusé"))]);
+        try { await sb.from("veille_installations").insert({ cree_par: moi, objet: "Message : " + texte.trim().slice(0, 200), type: "message", ninja_ids: paquet.map(p => p.ninja_id), acceptes: j.acceptes || 0, refuses: j.refuses || 0, detail: j }); } catch (x) {}
+      }
+      setLog(l => [...l, "✓ Terminé."]);
+    } catch (x) { setLog(l => [...l, "❌ " + (x.message || x)]); }
+    setEtape("fini");
+  };
+  if (etape === "envoi" || etape === "fini") return cadre("Message aux utilisateurs", "Envoi du message",
+    e('div', null,
+      e('div', { style: { fontSize: 13, marginBottom: 8 } }, e('b', null, tot.ok + " poste(s) ont reçu l'ordre"), tot.ko ? " · " + tot.ko + " refusé(s)" : ""),
+      e('div', { style: { fontFamily: "ui-monospace,Consolas,monospace", fontSize: 11.5, background: "#F7F7FB", borderRadius: 8, padding: "9px 11px", maxHeight: 260, overflow: "auto", lineHeight: 1.6 } }, log.map((l, i) => e('div', { key: i }, l)))),
+    etape === "fini" ? [btn("Fermer", fermer, { or: true })] : null);
+  if (etape === "confirmer") return cadre("Message aux utilisateurs", "Confirmer l'envoi",
+    e('div', null,
+      e('p', null, "Ce message va s'afficher à l'écran de ", e('b', null, cibles.length + " poste" + (cibles.length > 1 ? "s" : "")), " dans ", e('b', null, nbHotels + " hôtel" + (nbHotels > 1 ? "s" : "")), " :"),
+      e('div', { style: { background: "#FBF3DF", borderLeft: "3px solid " + G, borderRadius: "0 7px 7px 0", padding: "10px 12px", whiteSpace: "pre-wrap", fontSize: 13.5, margin: "8px 0 12px" } }, texte.trim()),
+      e('p', { style: { color: "#C53030", fontSize: 12.5 } }, "L'affichage ne peut pas être annulé une fois envoyé.")),
+    [btn("Retour", () => setEtape("choix")), btn("📢 Oui, envoyer", envoyer, { or: true })]);
+  return cadre("Message aux utilisateurs", "Afficher un message à l'écran des postes",
+    e('div', null,
+      e('div', { style: { fontSize: 11, fontWeight: 700, color: "#6B7090", textTransform: "uppercase", letterSpacing: ".5px", marginBottom: 4 } }, "Message (libre)"),
+      e('textarea', { value: texte, maxLength: 600, onChange: ev => setTexte(ev.target.value), placeholder: "Ex. : Attention, urgent, merci de redémarrer votre PC.", style: { ...champ, minHeight: 110, resize: "vertical" } }),
+      e('div', { style: { fontSize: 11, color: "#999", textAlign: "right", marginBottom: 6 } }, texte.length + " / 600"),
+      e('div', { style: { fontSize: 11, fontWeight: 700, color: "#6B7090", textTransform: "uppercase", letterSpacing: ".5px", margin: "4px 0 6px" } }, "Modèles (cliquer pour reprendre)"),
+      e('div', { style: { display: "flex", flexDirection: "column", gap: 5, marginBottom: 12 } }, VEI_MODELES.map((m, i) => e('div', { key: i, onClick: () => setTexte(m), style: { fontSize: 12, padding: "6px 10px", border: "1px solid #E8E8F0", borderRadius: 7, cursor: "pointer", background: texte === m ? "#FBF3DF" : "white" } }, m))),
+      e('div', { style: { fontSize: 11, fontWeight: 700, color: "#6B7090", textTransform: "uppercase", letterSpacing: ".5px", marginBottom: 4, display: "flex", gap: 8, flexWrap: "wrap" } }, "Établissements (" + coches.size + " / " + hotelsAvecPostes.length + ")",
+        e('a', { href: "#", onClick: ev => { ev.preventDefault(); setCoches(new Set(hotelsAvecPostes.map(h => h.id))); }, style: { textTransform: "none", fontWeight: 500 } }, "tout cocher"),
+        e('a', { href: "#", onClick: ev => { ev.preventDefault(); setCoches(new Set()); }, style: { textTransform: "none", fontWeight: 500 } }, "tout décocher")),
+      e('div', { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(200px,1fr))", gap: "4px 14px", maxHeight: 170, overflow: "auto", border: "1px solid #E8E8F0", borderRadius: 8, padding: "8px 10px", marginBottom: 8 } },
+        hotelsAvecPostes.map(h => e('label', { key: h.id, style: { fontSize: 12, display: "flex", gap: 6, alignItems: "center", cursor: "pointer" } },
+          e('input', { type: "checkbox", checked: coches.has(h.id), onChange: () => setCoches(s => { const x = new Set(s); x.has(h.id) ? x.delete(h.id) : x.add(h.id); return x; }) }),
+          h.name + " (" + postes.filter(p => p.hotel_id === h.id && (!enLigneSeul || p.en_ligne !== false)).length + ")"))),
+      e('label', { style: { fontSize: 12.5, color: "#555", display: "flex", gap: 8, alignItems: "center", cursor: "pointer" } },
+        e('input', { type: "checkbox", checked: enLigneSeul, onChange: () => setEnLigneSeul(!enLigneSeul) }), "Seulement les postes en ligne (d'après le dernier inventaire NinjaOne)"),
+      e('div', { style: { background: "#FFF8EC", borderRadius: 8, padding: "9px 12px", fontSize: 12, color: "#8a5a10", lineHeight: 1.5, marginTop: 10 } },
+        "Postes uniquement, jamais les serveurs. Le message s'affiche à l'écran de la personne connectée (script NinjaOne « IA-Message-Ecran »).")),
+    [btn("Annuler", fermer), btn("📢 Envoyer à " + cibles.length + " poste" + (cibles.length > 1 ? "s" : ""), () => setEtape("confirmer"), { or: true, disabled: !texte.trim() || !cibles.length })]);
 }

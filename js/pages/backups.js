@@ -5,7 +5,7 @@ function Page_backups(ctx) {
   let content = ctx.content;
   const {
     BK_FILTRES, BK_FREQS, BK_MARGE_H, BK_SEUIL_JOURS, bkAlerte, bkAncienChecks, bkChecks, bkCmpOpen,
-    bkComparaison, bkEnregLicence, bkFetchedAt, bkFiltreSt, bkFreq, bkGroupMap, bkGroupes, bkJoursRestants,
+    bkComparaison, bkEnregLicence, bkFetchedAt, bkFiltreSt, bkFreq, bkGroupMap, bkGroupes, bkJoursRestants, bkEstV13, bkBasculerV13,
     bkLibFreq, bkLicEdit, bkLigneLicence, bkLoading, bkMapBusy, bkMetaCheck, bkMuetsNonJustifies, bkNote,
     bkOldOpen, bkOpenGroups, bkRapport, bkRattacherGroupe, bkRenderFrise, bkRenderHistVeeam, bkRenderRapport,
     bkStats, bkStatusMeta, bkSuggererHotel, bkToggleHistVeeam, bkVeeamHist, bkVue, choisirBkVue,
@@ -230,7 +230,12 @@ function Page_backups(ctx) {
                   React.createElement('div', { style: { flex: isMobile ? "1 1 calc(100% - 30px)" : 1, minWidth: 0 } },
                     React.createElement('div', { style: { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" } },
                       React.createElement('div', { style: { fontSize: 14, wordBreak: "break-word", fontWeight: enEchec ? 700 : 600, color: enEchec ? "#C53030" : "#222" } }, (enEchec ? "⛔ " : "") + nomGroupe(g)),
-                      g.origine === "veeam" && g.hotel_id && rendreLicenceVeeam(g.hotel_id)),
+                      g.origine === "veeam" && g.hotel_id && rendreLicenceVeeam(g.hotel_id),
+                      // Coche « Veeam v13 » : version de Veeam installée sur le site
+                      g.origine === "veeam" && g.hotel_id && (() => { const on = bkEstV13(g.hotel_id); return React.createElement('label', { key: "v13", onClick: e => e.stopPropagation(), title: on ? "Veeam est en version 13 sur ce site (décocher si ce n'est pas le cas)" : "Cocher quand Veeam est passé en version 13 sur ce site",
+                        style: { display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, fontWeight: 700, padding: "2px 9px", borderRadius: 20, cursor: "pointer", whiteSpace: "nowrap", color: on ? "#1E5BB8" : "#777", background: on ? "#E8F0FE" : "white", border: "1px solid " + (on ? "#9FC0F5" : "#DDD") } },
+                        React.createElement('input', { type: "checkbox", checked: on, onChange: () => bkBasculerV13(g.hotel_id), style: { margin: 0, width: 13, height: 13, accentColor: "#1E5BB8", cursor: "pointer" } }),
+                        "Veeam v13"); })()),
                     React.createElement('div', { style: { fontSize: 11, color: enEchec ? "#B03030" : "#999", marginTop: 2, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" } },
                       g.checks.length + " check" + (g.checks.length > 1 ? "s" : ""),
                       g.group_id && (() => {

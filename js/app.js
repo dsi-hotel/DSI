@@ -6324,7 +6324,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   const bkChargerLicences = async () => {
     const tout = [];
     for (let from = 0; from < 20000; from += 1000) {
-      const { data, error } = await sb.from("inventaire_serveurs").select("id,hotel_id,nom,role,licence_fin,licence_info,licence_alerte").range(from, from + 999);
+      const { data, error } = await sb.from("inventaire_serveurs").select("id,hotel_id,nom,role,licence_fin,licence_info,licence_alerte,veeam_v13").range(from, from + 999);
       if (error) throw error;
       tout.push(...(data || []));
       if (!data || data.length < 1000) break;
@@ -6335,6 +6335,27 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   };
   // Ligne Veeam qui porte la licence : celle qui a déjà une date, sinon la première
   const bkLigneLicence = (hid) => { const l = bkLicences[hid] || []; return l.find(r => r.licence_fin) || l[0] || null; };
+  // Coche « Veeam v13 » de l'hôtel (portée par sa ligne Veeam de l'inventaire serveurs)
+  const bkEstV13 = (hid) => (bkLicences[hid] || []).some(r => r.veeam_v13);
+  const bkBasculerV13 = async (hid) => {
+    const val = !bkEstV13(hid);
+    let ligne = bkLigneLicence(hid);
+    try {
+      if (ligne) {
+        const ids = (bkLicences[hid] || []).map(r => r.id);
+        const { error } = await sb.from("inventaire_serveurs").update({ veeam_v13: val }).in("id", ids);
+        if (error) throw error;
+      } else {
+        const hotel = hotels.find(h => String(h.id) === String(hid));
+        if (!confirm("Aucun serveur Veeam dans l'inventaire serveurs de « " + (hotel ? hotel.name : "cet hôtel") + " ».\n\nCréer une ligne « VEEAM » dans son inventaire pour y enregistrer la version ?")) return;
+        const { error } = await sb.from("inventaire_serveurs").insert({ hotel_id: hid, ordre: 9990, nom: "VEEAM", type: "VM", role: "Sauvegarde Veeam", veeam_v13: val });
+        if (error) throw error;
+      }
+      await bkChargerLicences();
+    } catch (e) {
+      alert("Enregistrement impossible : " + (e.message || e));
+    }
+  };
   const bkJoursRestants = (fin) => fin ? Math.round((new Date(fin + "T12:00:00") - new Date(new Date().toISOString().slice(0, 10) + "T12:00:00")) / 86400000) : null;
   const bkEnregLicence = async () => {
     const ed = bkLicEdit; if (!ed || !ed.hid) return;
@@ -9063,7 +9084,7 @@ const nav = isAdmin
 
   if (page === "backups" && isAdmin) content = Page_backups({
     content, BK_FILTRES, BK_FREQS, BK_MARGE_H, BK_SEUIL_JOURS, bkAlerte, bkAncienChecks, bkChecks, bkCmpOpen,
-    bkComparaison, bkEnregLicence, bkFetchedAt, bkFiltreSt, bkFreq, bkGroupMap, bkGroupes, bkJoursRestants,
+    bkComparaison, bkEnregLicence, bkFetchedAt, bkFiltreSt, bkFreq, bkGroupMap, bkGroupes, bkJoursRestants, bkEstV13, bkBasculerV13,
     bkLibFreq, bkLicEdit, bkLigneLicence, bkLoading, bkMapBusy, bkMetaCheck, bkMuetsNonJustifies, bkNote,
     bkOldOpen, bkOpenGroups, bkRapport, bkRattacherGroupe, bkRenderFrise, bkRenderHistVeeam, bkRenderRapport,
     bkStats, bkStatusMeta, bkSuggererHotel, bkToggleHistVeeam, bkVeeamHist, bkVue, choisirBkVue,

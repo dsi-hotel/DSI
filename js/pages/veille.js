@@ -369,7 +369,7 @@ function VeilleSecurite({ hotels, isMobile, profile, adminFromName, setVeilleNbU
       return cadre("NinjaOne · inventaire", m.titre + " (" + m.ms.length + ")",
         e('table', { style: { width: "100%", borderCollapse: "collapse", fontSize: 12.5 } },
           e('thead', null, e('tr', null, ["Machine", "Établissement", "Type", "Système", "État"].map(h => e('th', { key: h, style: { textAlign: "left", fontSize: 10.5, color: "#6B7090", textTransform: "uppercase", padding: "6px 8px", borderBottom: "1px solid #E8E8F0" } }, h)))),
-          e('tbody', null, m.ms.slice().sort((x, y) => nomHotel(x.hotel_id).localeCompare(nomHotel(y.hotel_id))).map(x => e('tr', { key: x.ninja_id },
+          e('tbody', null, /* serveurs et hôtes d'abord, puis les postes */ m.ms.slice().sort((x, y) => ((x.type === "Poste") - (y.type === "Poste")) || nomHotel(x.hotel_id).localeCompare(nomHotel(y.hotel_id)) || String(x.nom).localeCompare(String(y.nom))).map(x => e('tr', { key: x.ninja_id },
             [e('b', { style: { fontFamily: "ui-monospace,Consolas,monospace", fontSize: 11.5 } }, x.nom), nomHotel(x.hotel_id), x.type, (x.os || "") + (x.os_build ? " (" + x.os_build + ")" : ""), x.en_ligne ? etat("en ligne", "v") : etat("hors ligne", "r")].map((c, i) => e('td', { key: i, style: { padding: "6px 8px", borderBottom: "1px solid #F4F4F8" } }, c)))))),
         [btn("Fermer", fermer)]);
     }

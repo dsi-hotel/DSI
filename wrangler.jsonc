@@ -1,0 +1,14 @@
+// Portail DSI Hotel servi par Cloudflare (fichiers statiques : gratuits et illimités).
+// Build : sh build.sh  —  Déploiement : npx wrangler deploy
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "dsi-hotel-portail",
+  "compatibility_date": "2026-12-10",
+  "assets": {
+    "directory": "./_site",
+    "not_found_handling": "404-page"
+  },
+  // Phase de test : adresse dsi-hotel-portail.jeremie-beal.workers.dev.
+  // portail.dsihotel.com sera rattaché une fois le site vérifié.
+  "workers_dev": true
+}

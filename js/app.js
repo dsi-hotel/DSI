@@ -1042,8 +1042,8 @@ function App() {
     { key: "docs",       page: "docs-techniques",    icon: "🗂️", label: "Infrastructure", grp: "cli" },
     { key: "tickets",    page: "historique-comptes", icon: "🗃️", label: "Historique des comptes", grp: "cli" },
     { key: "tickets",    page: "tickets-admin",      icon: "🎫", label: "Tickets", grp: "sup" },
-    { key: "reponses",   page: "reponses-types",     icon: "💬", label: "Réponses types", grp: "sup" },
-    { key: "tickets",    page: "aide-interne",       icon: "📖", label: "Base de connaissances interne", grp: "sup" },
+    { key: "reponses",   page: "reponses-types",     icon: "💬", label: "Réponses types", grp: "org" },
+    { key: "tickets",    page: "aide-interne",       icon: "📖", label: "Base de connaissances interne", grp: "org" },
     { key: "projets",    page: "projets",            icon: "📊", label: "Projets", grp: "org" },
     { key: "tickets",    page: "planning",           icon: "📅", label: "Planning équipe", grp: "org" },
     { key: "docs",       page: "completude",         icon: "🎯", label: "Tableau de bord hôtels", grp: "sec" },
@@ -8686,10 +8686,10 @@ const nav = isAdmin
         // l'ancien tableau de bord reste accessible dans le menu Support.
         if (peutTdb) {
           items.unshift({ p: "completude", icon: "🎯", label: "Tableau de bord" });
-          items.push({ p: "accueil", icon: "🏠", label: "Tableau de bord support", grp: "sup" });
+          items.push({ p: "accueil", icon: "🏠", label: "Tableau de bord support", grp: "org" });
         } else items.unshift({ p: "accueil", icon: "🏠", label: "Tableau de bord" });
-        // Modèles de demande (demandes internes) — groupe Support
-        items.push({ p: "templates", icon: "📋", label: "Créations / Modifications", grp: "sup" });
+        // Modèles de demande (demandes internes) — groupe Organisation (Support = Tickets seul, déc. 2026)
+        items.push({ p: "templates", icon: "📋", label: "Créations / Modifications", grp: "org" });
         // Groupe Administration (super-admin uniquement), en fin de menu
         if (isSuperAdmin) {
           items.push(
@@ -9375,7 +9375,8 @@ const nav = isAdmin
       navLien("accueil", { title: "Accueil", style: { background: "none", border: "none", padding: 0, cursor: "pointer", display: "flex", alignItems: "center", flexShrink: 0 } },
         React.createElement('img', { src: "https://www.dsihotel.com/dsi-logo-gold.png", alt: "DSI Hotel", style: { height: 34, maxWidth: 150, objectFit: "contain", display: "block" } })),
       React.createElement('nav', { className: "dsi-topnav", "aria-label": "Menu principal", style: { display: "flex", alignItems: "center", gap: 2, flex: 1, minWidth: 0, overflowX: "auto" } },
-        navSimples.filter(it => it.p === "accueil").map(it => navLien(it.p, { key: it.p, className: "dsi-top dsi-lien" + (page === it.p ? " cur" : "") }, it.label)),
+        navSimples.filter(it => it.p === "accueil" || it.p === "tickets-admin").sort((a, b) => (a.p === "tickets-admin" ? -1 : 0) - (b.p === "tickets-admin" ? -1 : 0)).map(it => navLien(it.p, { key: it.p, className: "dsi-top dsi-lien" + (page === it.p ? " cur" : "") }, it.label,
+          badgeDe(it.p) > 0 && React.createElement('span', { style: { minWidth: 18, height: 18, padding: "0 5px", borderRadius: 9, background: "#D63B3B", color: "white", fontSize: 10.5, fontWeight: 700, display: "inline-flex", alignItems: "center", justifyContent: "center", marginLeft: 6 } }, badgeDe(it.p)))),
         navGroupes.map(g => {
           const ouvert = megaOpen && megaOpen.id === g.id;
           const nb = badgeGroupe(g);
@@ -9386,7 +9387,7 @@ const nav = isAdmin
             nb > 0 && React.createElement('span', { style: { width: 7, height: 7, borderRadius: 4, background: "#E53E3E", animation: "dsiPulseRouge 1.4s ease-in-out infinite" } }),
             React.createElement('span', { className: "dsi-chev" }, React.createElement('svg', { className: "dsi-ico", width: 12, height: 12, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2.6, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" }, React.createElement('path', { d: "M6 9l6 6 6-6" }))));
         }),
-        navSimples.filter(it => it.p !== "accueil").map(it => navLien(it.p, { key: it.p, className: "dsi-top dsi-lien" + ((page === it.p || (it.p === "veille" && (page === "sophos" || page === "m365"))) ? " cur" : "") },
+        navSimples.filter(it => it.p !== "accueil" && it.p !== "tickets-admin").map(it => navLien(it.p, { key: it.p, className: "dsi-top dsi-lien" + ((page === it.p || (it.p === "veille" && (page === "sophos" || page === "m365"))) ? " cur" : "") },
           it.label, it.p === "veille" && veilleNbUrgent > 0 && React.createElement('span', { style: { minWidth: 18, height: 18, padding: "0 5px", borderRadius: 9, background: "#D63B3B", color: "white", fontSize: 10.5, fontWeight: 700, display: "inline-flex", alignItems: "center", justifyContent: "center", marginLeft: 6 } }, veilleNbUrgent)))
       ),
       isAdmin && React.createElement('button', { onClick: ouvrirEspaceClient, disabled: apercuBusy, title: "Voir le portail comme un client",
@@ -9435,7 +9436,7 @@ const nav = isAdmin
 
   // ---------- Mobile : onglets en bas + panneau « Plus » ----------
   const ongletsCandidats = isAdmin
-    ? [{ p: "veille", label: "Veille" }, { p: "tickets-admin", label: "Tickets" }, { grp: "sec", label: "Sécurité" }, { grp: "rap", label: "Rapports" }, { grp: "cli", label: "Clients" }, { grp: "sup", label: "Support" }]
+    ? [{ p: "veille", label: "Veille" }, { p: "tickets-admin", label: "Tickets" }, { grp: "sec", label: "Sécurité" }, { grp: "rap", label: "Rapports" }, { grp: "cli", label: "Clients" }]
     : [{ p: "accueil", label: "Accueil" }, { p: "contact", label: "Demande" }, { p: "tickets-client", label: "Suivi" }, { p: "knowledge", label: "Procédures" }, { p: "mon-installation", label: "Infra" }];
   const onglets = ongletsCandidats.map(o => {
     if (o.p) { const it = nav.find(i => i.p === o.p); return it ? { key: o.p, label: o.label, svg: o.p, emoji: it.icon, cible: o.p, actif: page === o.p || (o.p === "veille" && (page === "sophos" || page === "m365")) } : null; }
@@ -9448,7 +9449,7 @@ const nav = isAdmin
     ...navGroupes.map(g => ({ id: g.id, label: g.cfg.label, items: g.items })),
     ...(isAdmin && navSimples.some(i => i.p === "accueil" || i.p === "completude") ? [{ id: "tdb", label: "Tableau de bord", items: navSimples.filter(i => i.p === "accueil" || i.p === "completude") }] : []),
     ...(!isAdmin && navSimples.some(i => i.p === "veille") ? [{ id: "veille", label: "Veille et sécurité", items: navSimples.filter(i => i.p === "veille") }] : []),
-    ...(navSimples.filter(i => i.p !== "accueil" && i.p !== "veille" && !(isAdmin && i.p === "completude")).length ? [{ id: "autres", label: "Mon compte", items: navSimples.filter(i => i.p !== "accueil" && i.p !== "veille" && !(isAdmin && i.p === "completude")) }] : [])
+    ...(navSimples.filter(i => i.p !== "accueil" && i.p !== "veille" && !(isAdmin && (i.p === "completude" || i.p === "tickets-admin"))).length ? [{ id: "autres", label: "Mon compte", items: navSimples.filter(i => i.p !== "accueil" && i.p !== "veille" && !(isAdmin && (i.p === "completude" || i.p === "tickets-admin"))) }] : [])
   ];
   const btnCompte = { display: "flex", alignItems: "center", gap: 8, padding: "0 14px", height: 44, background: "#F4F5FA", border: "none", borderRadius: 12, fontSize: 13, fontWeight: 600, color: "#1F2340", cursor: "pointer" };
   const mobileNav = isMobile && React.createElement(React.Fragment, null,

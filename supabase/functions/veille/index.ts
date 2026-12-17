@@ -14,7 +14,6 @@
 // =====================================================================
 const SB_URL = Deno.env.get("SUPABASE_URL");
 const SB_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-const CRON_SECRET = Deno.env.get("CRON_SECRET") || "";
 const JOURS_MAX = 45;            // on ne garde que les publications récentes
 const JOURS_URGENT = 21;         // une urgence ne reste « à traiter cette semaine » que si elle est récente
 const CORS = {
@@ -43,6 +42,20 @@ const SOURCES = [
   { nom: "Clubic", type: "it", url: "https://www.clubic.com/feed/news.rss" },
 ];
 const KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json";
+
+
+// Sécurité (17/12/2026) : le secret des tâches planifiées est vérifié contre Vault (cron_secret_v2),
+// en en-tête x-cron-secret uniquement (plus jamais dans l'URL).
+async function secretCronValide(req) {
+  const cle = req.headers.get("x-cron-secret") || "";
+  if (!cle || cle.length > 200) return false;
+  try {
+    const r = await fetch(SB_URL + "/rest/v1/rpc/cron_secret_valide", { method: "POST",
+      headers: { apikey: SB_KEY, Authorization: "Bearer " + SB_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({ p_secret: cle }) });
+    return r.ok && (await r.json()) === true;
+  } catch (_) { return false; }
+}
 
 async function sb(chemin, options = {}) {
   const r = await fetch(SB_URL + "/rest/v1/" + chemin, {
@@ -187,6 +200,7 @@ async function collecter() {
   const vus = new Set();
   for (const a of bruts) {
     const url = a.lien.replace(/^http:/, "https:").replace("www.cert.cyber.gouv.fr", "www.cert.ssi.gouv.fr");
+    if (!/^https:\/\/[^\s"'<>]+$/i.test(url)) continue; // Sécurité : jamais de lien javascript:/data: venu d'un flux
     if (vus.has(url)) continue;
     vus.add(url);
     const c = classer(a, logs, kevSet);
@@ -216,6 +230,8 @@ async function estAdmin(req) {
   if (!r.ok) return false;
   const u = await r.json().catch(() => null);
   if (!u || !u.id) return false;
+  // Sécurité (17/12/2026) : MFA exigée (jeton aal2)
+  try { const pj = jeton.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"); if (JSON.parse(atob(pj + "=".repeat((4 - pj.length % 4) % 4))).aal !== "aal2") return false; } catch (_) { return false; }
   const p = await sb("profiles?id=eq." + u.id + "&select=role").catch(() => []);
   return !!(p && p[0] && p[0].role === "admin");
 }
@@ -223,8 +239,7 @@ async function estAdmin(req) {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   const url = new URL(req.url);
-  const cle = req.headers.get("x-cron-secret") || url.searchParams.get("key") || "";
-  const parCron = !!CRON_SECRET && cle === CRON_SECRET;
+  const parCron = await secretCronValide(req);
   if (!parCron && !(await estAdmin(req))) return new Response(JSON.stringify({ error: "Non autorisé" }), { status: 401, headers: { ...CORS, "Content-Type": "application/json" } });
   try {
     const rapport = await collecter();
@@ -233,3 +248,4 @@ Deno.serve(async (req) => {
     return new Response(JSON.stringify({ ok: false, error: String(e && e.message || e) }), { status: 500, headers: { ...CORS, "Content-Type": "application/json" } });
   }
 });
+

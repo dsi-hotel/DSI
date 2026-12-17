@@ -3,12 +3,14 @@
 //  Supabase Edge Function « rapport-mensuel » — DSI Hotel
 //  Envoi programmé du rapport de suivi des tickets (PDF) par email.
 //  Déclenchée chaque heure par pg_cron ; envoie à 9 h (Paris) le jour prévu.
-//  Secrets à définir (Edge Functions > Secrets) : CRON_SECRET, MS_TENANT_ID, MS_CLIENT_ID, MS_CLIENT_SECRET
+//  Secrets à définir (Edge Functions > Secrets) : voir graph.ts (application Entra).
+//  Secret des tâches planifiées : Vault « cron_secret_v2 » (en-tête x-cron-secret).
 //  (SUPABASE_URL et SUPABASE_SERVICE_ROLE_KEY sont fournis automatiquement par Supabase.)
 //  Le bloc « RAPPORT DE SUIVI DES TICKETS » est une copie de celui d'index.html :
 //  le PDF envoyé est identique à celui du portail.
 // =====================================================================
-import { jsPDF } from "npm:jspdf@2.5.1";
+import { jsPDF } from "npm:jspdf@4.2.1";
+import { jetonGraph } from "./graph.ts";
 
 // ====== RAPPORT DE SUIVI DES TICKETS : SLA, heures ouvrées, type, dessin du PDF ======
 // Cibles SLA en HEURES OUVRÉES (lundi-vendredi, de SLA_H_DEBUT à SLA_H_FIN, heure de Paris).
@@ -559,14 +561,24 @@ function _dessinerRapportTicketsPdf(jsPDF, opts) {
 // =====================================================================
 const SB_URL = Deno.env.get("SUPABASE_URL");
 const SB_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-const CRON_SECRET = Deno.env.get("CRON_SECRET") || "";
-const MS_TENANT_ID = Deno.env.get("MS_TENANT_ID");
-const MS_CLIENT_ID = Deno.env.get("MS_CLIENT_ID");
-const MS_CLIENT_SECRET = Deno.env.get("MS_CLIENT_SECRET");
 const EXPEDITEUR = Deno.env.get("MAIL_FROM") || "support@dsihotel.fr";
 const REPONDRE_A = "support@dsihotel.com";
 
 // ---- Supabase REST (clé service : ignore les règles RLS) ----
+
+// Sécurité (17/12/2026) : le secret des tâches planifiées est vérifié contre Vault (cron_secret_v2),
+// en en-tête x-cron-secret uniquement (plus jamais dans l'URL).
+async function secretCronValide(req) {
+  const cle = req.headers.get("x-cron-secret") || "";
+  if (!cle || cle.length > 200) return false;
+  try {
+    const r = await fetch(SB_URL + "/rest/v1/rpc/cron_secret_valide", { method: "POST",
+      headers: { apikey: SB_KEY, Authorization: "Bearer " + SB_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({ p_secret: cle }) });
+    return r.ok && (await r.json()) === true;
+  } catch (_) { return false; }
+}
+
 async function sbGet(chemin) {
   const tout = [];
   for (let from = 0; from < 20000; from += 1000) {
@@ -648,15 +660,6 @@ async function construireRapport(hotel, mois, langue) {
 }
 
 // ---- Envoi Microsoft Graph (même application Entra que les Workers) ----
-async function jetonGraph() {
-  const r = await fetch("https://login.microsoftonline.com/" + MS_TENANT_ID + "/oauth2/v2.0/token", {
-    method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ client_id: MS_CLIENT_ID, client_secret: MS_CLIENT_SECRET, scope: "https://graph.microsoft.com/.default", grant_type: "client_credentials" }),
-  });
-  const d = await r.json();
-  if (!d.access_token) throw new Error("Jeton Microsoft refusé : " + (d.error_description || d.error || r.status));
-  return d.access_token;
-}
 async function envoyerMail(destinataires, sujet, html, pj) {
   const jeton = await jetonGraph();
   const r = await fetch("https://graph.microsoft.com/v1.0/users/" + encodeURIComponent(EXPEDITEUR) + "/sendMail", {
@@ -739,8 +742,7 @@ async function executer({ force, id }) {
 
 Deno.serve(async (req) => {
   const url = new URL(req.url);
-  const cle = req.headers.get("x-cron-secret") || url.searchParams.get("key") || "";
-  if (!CRON_SECRET || cle !== CRON_SECRET) return new Response("Non autorisé", { status: 401 });
+  if (!(await secretCronValide(req))) return new Response("Non autorisé", { status: 401 });
   try {
     // ?envoyer=<id de la planification> : envoi immédiat (test), sans tenir compte de la date
     const id = url.searchParams.get("envoyer");

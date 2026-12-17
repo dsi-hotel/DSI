@@ -7,11 +7,10 @@
 //   - chaque lundi : récapitulatif du plan d'action (par technicien) et de l'évolution de la semaine.
 //  Déclenchée chaque matin par pg_cron (après la photo quotidienne des scores).
 //  Secrets (mêmes que « rapport-mensuel ») : CRON_SECRET, MS_TENANT_ID, MS_CLIENT_ID, MS_CLIENT_SECRET
-//  Essais manuels : ?key=<CRON_SECRET>&test=alertes  ou  &test=recap  (envoi immédiat, marqué [ESSAI])
+//  Essais manuels : en-tête x-cron-secret (Vault « cron_secret_v2 ») + ?test=alertes  ou  ?test=recap  (envoi immédiat, marqué [ESSAI])
 // =====================================================================
 const SB_URL = Deno.env.get("SUPABASE_URL");
 const SB_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-const CRON_SECRET = Deno.env.get("CRON_SECRET") || "";
 const MS_TENANT_ID = Deno.env.get("MS_TENANT_ID");
 const MS_CLIENT_ID = Deno.env.get("MS_CLIENT_ID");
 const MS_CLIENT_SECRET = Deno.env.get("MS_CLIENT_SECRET");
@@ -25,6 +24,20 @@ const CHAMPS = [
   { k: "conformite", avant: "f0", apres: "f1", lbl: "Conformité", u: " %" },
   { k: "machines", avant: "m0", apres: "m1", lbl: "Note des machines", u: " / 100" },
 ];
+
+
+// Sécurité (17/12/2026) : le secret des tâches planifiées est vérifié contre Vault (cron_secret_v2),
+// en en-tête x-cron-secret uniquement (plus jamais dans l'URL).
+async function secretCronValide(req) {
+  const cle = req.headers.get("x-cron-secret") || "";
+  if (!cle || cle.length > 200) return false;
+  try {
+    const r = await fetch(SB_URL + "/rest/v1/rpc/cron_secret_valide", { method: "POST",
+      headers: { apikey: SB_KEY, Authorization: "Bearer " + SB_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({ p_secret: cle }) });
+    return r.ok && (await r.json()) === true;
+  } catch (_) { return false; }
+}
 
 async function sb(chemin, options = {}) {
   const r = await fetch(SB_URL + "/rest/v1/" + chemin, {
@@ -145,8 +158,7 @@ async function recap(bilan, essai) {
 
 Deno.serve(async (req) => {
   const url = new URL(req.url);
-  const cle = req.headers.get("x-cron-secret") || url.searchParams.get("key") || "";
-  if (!CRON_SECRET || cle !== CRON_SECRET) return new Response("Non autorisé", { status: 401 });
+  if (!(await secretCronValide(req))) return new Response("Non autorisé", { status: 401 });
   try {
     const test = url.searchParams.get("test") || "";
     const bilan = await sb("rpc/tableau_bilan", { method: "POST", body: "{}" });
@@ -158,3 +170,4 @@ Deno.serve(async (req) => {
     return new Response(JSON.stringify({ erreur: String(e && e.message || e) }), { status: 500, headers: { "Content-Type": "application/json" } });
   }
 });
+

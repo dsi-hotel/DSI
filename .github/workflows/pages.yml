@@ -34,6 +34,10 @@ jobs:
           cp index.html apercu-mobile.html rh.html tableau.html CNAME .nojekyll manifest.webmanifest sw.js offline.html _site/
           cp -r js img _site/
           echo "Fichiers publiés :" && find _site -type f | sort
+      # Sécurité (17/12/2026) : la CSP des pages autorise les scripts intégrés par leur empreinte.
+      # On la recalcule à chaque mise en ligne, sinon modifier un script intégré donne une page blanche.
+      - name: Empreintes CSP des scripts intégrés
+        run: python3 outils/csp_empreintes.py _site/index.html _site/apercu-mobile.html _site/rh.html _site/tableau.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

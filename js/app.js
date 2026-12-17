@@ -8686,7 +8686,7 @@ const nav = isAdmin
         // l'ancien tableau de bord reste accessible dans le menu Support.
         if (peutTdb) {
           items.unshift({ p: "completude", icon: "🎯", label: "Tableau de bord" });
-          items.push({ p: "accueil", icon: "🏠", label: "Tableau de bord support", grp: "org" });
+          // « Tableau de bord support » retiré du menu (déc. 2026) : la page reste l'écran d'arrivée et s'ouvre par le logo
         } else items.unshift({ p: "accueil", icon: "🏠", label: "Tableau de bord" });
         // Modèles de demande (demandes internes) — groupe Organisation (Support = Tickets seul, déc. 2026)
         items.push({ p: "templates", icon: "📋", label: "Créations / Modifications", grp: "org" });

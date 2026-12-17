@@ -37,7 +37,7 @@
  * boîtes partagées se gèrent dans Exchange : ils sont signalés « à faire manuellement ».
  */
 
-const ALLOWED_ORIGINS = ["https://jeremiebeal-png.github.io", "https://portail.dsihotel.com"];
+const ALLOWED_ORIGINS = ["https://portail.dsihotel.com"];
 const GRAPH = "https://graph.microsoft.com/v1.0";
 let CURRENT_ORIGIN = ALLOWED_ORIGINS[0];
 
@@ -98,6 +98,8 @@ async function verifierAdmin(request, env) {
     const part = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
     aal = JSON.parse(atob(part + "=".repeat((4 - part.length % 4) % 4))).aal || "";
   } catch (e) {}
+  // Sécurité (17/12/2026) : toutes les routes admin exigent la MFA.
+  if (String(env.EXIGER_MFA_ADMIN || "1") !== "0" && aal !== "aal2") return null;
   return { user, nom: (prof.full_name || "").trim() || user.email || "Technicien DSI", aal };
 }
 

@@ -206,6 +206,12 @@ async function verifierAdmin(request, env) {
   }
   let aal = "";
   try { const part = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"); aal = JSON.parse(atob(part + "=".repeat((4 - part.length % 4) % 4))).aal || ""; } catch (_) {}
+  // Sécurité (10/12/2026) : MFA exigée (jeton aal2). Secours : variable EXIGER_MFA_ADMIN = "0".
+  if (String(env.EXIGER_MFA_ADMIN || "1") !== "0") {
+    let aalJeton = "";
+    try { const pj = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"); aalJeton = JSON.parse(atob(pj + "=".repeat((4 - pj.length % 4) % 4))).aal || ""; } catch (_) {}
+    if (aalJeton !== "aal2") return { ok: false, status: 403, error: "Double authentification requise : reconnectez-vous au portail avec votre code MFA." };
+  }
   return { ok: true, user, nom: profs[0].full_name || user.email, aal };
 }
 
@@ -1912,6 +1918,8 @@ async function ticketEligible(env, ticketId) {
   const ts = await sbJson(env, `tickets?id=eq.${ticketId}&select=id,status,assigned_to,en_attente,created_at,category,subject,contact_email`);
   const t = ts && ts[0];
   if (!t) return "ticket introuvable";
+  // Sécurité (10/12/2026) : mail dont l'expéditeur n'a pas passé DMARC (dsi-hotel-email) : jamais traité par Oscar.
+  if (t.category === "Email non vérifié") return "expéditeur non vérifié (DMARC en échec)";
   if (t.status !== "open" || t.assigned_to || t.en_attente) return "ticket fermé, assigné ou en attente";
   const hp = horsPerimetre(env, t);
   if (hp) return "hors périmètre : " + hp;

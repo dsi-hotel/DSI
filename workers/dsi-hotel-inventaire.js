@@ -94,6 +94,12 @@ async function verifierAdmin(request, env) {
   if (!user || !user.id) return { ok: false, status: 401, error: "Session invalide" };
   const p = await sbJson(env, `profiles?id=eq.${user.id}&select=role`).catch(() => []);
   if (!p || !p[0] || p[0].role !== "admin") return { ok: false, status: 403, error: "Réservé aux administrateurs DSI Hotel" };
+  // Sécurité (17/12/2026) : MFA exigée (jeton aal2). Secours : variable EXIGER_MFA_ADMIN = "0".
+  if (String(env.EXIGER_MFA_ADMIN || "1") !== "0") {
+    let aalJeton = "";
+    try { const pj = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"); aalJeton = JSON.parse(atob(pj + "=".repeat((4 - pj.length % 4) % 4))).aal || ""; } catch (_) {}
+    if (aalJeton !== "aal2") return { ok: false, status: 403, error: "Double authentification requise : reconnectez-vous au portail avec votre code MFA." };
+  }
   return { ok: true, user };
 }
 

@@ -183,11 +183,43 @@ async function sendViaGraph(env, msg) {
 
 
 const ALLOWED_ORIGINS = [
-  "https://jeremiebeal-png.github.io",
   "https://portail.dsihotel.com",
 ];
 
 const SUPERADMIN_EMAIL = "support@dsihotel.com";
+
+// ---- Sécurité (audit 10/12/2026) -------------------------------------------------
+// Niveau d'authentification du jeton (aal1 = mot de passe seul, aal2 = MFA validée).
+// Le jeton a déjà été validé par /auth/v1/user avant que l'on lise cette valeur.
+function aalDuJeton(request) {
+  try {
+    const tk = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
+    const part = tk.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    return JSON.parse(atob(part + "=".repeat((4 - part.length % 4) % 4))).aal || "";
+  } catch (e) { return ""; }
+}
+// MFA exigée pour les routes admin. Interrupteur de secours : variable EXIGER_MFA_ADMIN = "0".
+const mfaAdminExigee = (env) => String(env.EXIGER_MFA_ADMIN || "1") !== "0";
+const RE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Identifiants qui finissent dans un filtre PostgREST (?id=eq.…) : on refuse tout ce qui n'est pas
+// un UUID (ou un entier pour ninjaone_rapports). Sinon « not.is.null » viserait toute une table.
+const CHAMPS_UUID = ["hotelId", "procedureId", "adminId", "deviceId", "ticketId"];
+function idsInvalides(body) {
+  const ko = CHAMPS_UUID.filter(k => body && body[k] != null && body[k] !== "" && !RE_UUID.test(String(body[k])));
+  if (body && body.rapportId != null && !/^\d{1,18}$/.test(String(body.rapportId))) ko.push("rapportId");
+  if (body && Array.isArray(body.hotelIds) && body.hotelIds.some(h => h && !RE_UUID.test(String(h)))) ko.push("hotelIds");
+  return ko;
+}
+const echapperHtml = (x) => String(x == null ? "" : x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+const ENTETES_PAGE = {
+  "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+  "X-Frame-Options": "DENY",
+  "Cache-Control": "no-store",
+};
+// -----------------------------------------------------------------------------------
+
 
 let CURRENT_ORIGIN = ALLOWED_ORIGINS[0];
 
@@ -201,7 +233,7 @@ function corsHeaders() {
 }
 
 function json(body, status = 200) {
-  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...corsHeaders() } });
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store", ...corsHeaders() } });
 }
 
 function sbHeaders(env) {
@@ -479,6 +511,8 @@ async function sessionEtProfil(request, env) {
   const r = await fetch(`${env.SUPABASE_URL}/rest/v1/profiles?id=eq.${user.id}&select=role,hotel_id`, { headers: sbHeaders(env) });
   const arr = await r.json().catch(() => []);
   const prof = (Array.isArray(arr) && arr[0]) || {};
+  // Sécurité (17/12/2026) : un admin sans double authentification (jeton aal1) n'a pas les droits admin.
+  if (prof.role === "admin" && mfaAdminExigee(env) && aalDuJeton(request) !== "aal2") return null;
   return { user, role: prof.role || null, hotelId: prof.hotel_id || null };
 }
 
@@ -553,7 +587,7 @@ Un compte administrateur vient d'être créé pour vous sur le portail DSI Hotel
 
 Adresse du portail : https://portail.dsihotel.com
 Identifiant : ${email}
-Mot de passe provisoire : ${password}
+Mot de passe provisoire : communiqué séparément par le super-administrateur (jamais par e-mail).
 
 Vos accès :
 ${listeAcces}
@@ -599,6 +633,8 @@ async function verifyAdmin(request, env) {
   if (!profRes.ok) return null;
   const profiles = await profRes.json();
   if (!profiles[0] || profiles[0].role !== "admin") return null;
+  // Sécurité (10/12/2026) : un mot de passe admin seul (jeton aal1) ne suffit plus.
+  if (mfaAdminExigee(env) && aalDuJeton(request) !== "aal2") return null;
 
   return user;
 }
@@ -615,6 +651,7 @@ async function verifySuperAdmin(request, env) {
   const user = await userRes.json();
 
   if ((user.email || "").toLowerCase() !== SUPERADMIN_EMAIL) return null;
+  if (aalDuJeton(request) !== "aal2") return null; // super-admin : MFA toujours exigée
   return user;
 }
 
@@ -934,7 +971,7 @@ const app = {
     // ---------- ROUTE PUBLIQUE (GET) : validation d'une demande via lien email ----------
     // Le validateur clique sur le bouton "Valider" reçu par email. On marque la
     // validation, on affiche une page de confirmation et on notifie DSI.
-    if (url.pathname === "/valider" && request.method === "GET") {
+    if (url.pathname === "/valider" && (request.method === "GET" || request.method === "POST")) {
       const token = url.searchParams.get("token") || "";
       const pageHtml = (titre, corps, couleur) => new Response(
         `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -943,7 +980,7 @@ const app = {
         .ic{font-size:46px;margin-bottom:8px}h1{color:#1a1a3e;font-size:21px;margin:6px 0 10px}p{color:#555;font-size:14px;line-height:1.6}
         .b{display:inline-block;margin-top:6px;font-size:12px;color:#888}.acc{color:${couleur};font-weight:700}</style></head>
         <body><div class="card">${corps}<div class="b">DSI Hotel • www.dsihotel.com</div></div></body></html>`,
-        { headers: { "Content-Type": "text/html; charset=utf-8", ...corsHeaders() } }
+        { headers: { "Content-Type": "text/html; charset=utf-8", ...ENTETES_PAGE } }
       );
 
       if (!token) return pageHtml("Lien invalide", '<div class="ic">\u26A0\uFE0F</div><h1>Lien invalide</h1><p>Ce lien de validation est incomplet.</p>', "#B03A2E");
@@ -953,8 +990,17 @@ const app = {
       const v = vArr[0];
       if (!v) return pageHtml("Lien inconnu", '<div class="ic">\u26A0\uFE0F</div><h1>Lien inconnu</h1><p>Cette demande de validation est introuvable ou a expiré.</p>', "#B03A2E");
 
+      // Sécurité (10/12/2026) : un simple GET ne change plus rien. Les antivirus de messagerie
+      // (Safe Links, Mimecast…) ouvrent les liens des mails : ils validaient la demande à la place du validateur.
+      if (v.expire_le && new Date(v.expire_le).getTime() < Date.now()) return pageHtml("Lien expiré", '<div class="ic">\u23F3</div><h1>Lien expiré</h1><p>Ce lien a expiré. Demandez une nouvelle validation à l\'établissement.</p>', "#B03A2E");
+      if (request.method === "GET" && (v.status === "pending" || !v.status)) {
+        const action = url.pathname === "/valider" ? "Valider" : "Refuser";
+        const coul = url.pathname === "/valider" ? "#2E7D32" : "#B03A2E";
+        return pageHtml(action + " la demande", `<div class="ic">${url.pathname === "/valider" ? "\u2705" : "\u26D4"}</div><h1>${action} la demande ?</h1><p>Demande <span class="acc">${echapperHtml(v.reference)}</span> pour <b>${echapperHtml(v.hotel_name)}</b><br>${echapperHtml(v.titre)}</p><form method="POST" action="${url.pathname}?token=${encodeURIComponent(token)}"><button type="submit" style="background:${coul};color:#fff;border:0;border-radius:8px;padding:12px 26px;font-weight:600;font-size:15px;cursor:pointer">${action}</button></form>`, coul);
+      }
+
       if (v.status === "validated") {
-        return pageHtml("Déjà validée", `<div class="ic">\u2705</div><h1>Demande déjà validée</h1><p>La demande <span class="acc">${v.reference || ""}</span> pour <b>${v.hotel_name || ""}</b> a déjà été validée.</p>`, "#256029");
+        return pageHtml("Déjà validée", `<div class="ic">\u2705</div><h1>Demande déjà validée</h1><p>La demande <span class="acc">${echapperHtml(v.reference)}</span> pour <b>${echapperHtml(v.hotel_name)}</b> a déjà été validée.</p>`, "#256029");
       }
 
       const ip = request.headers.get("CF-Connecting-IP") || "";
@@ -1021,11 +1067,11 @@ const app = {
         });
       } catch (e) {}
 
-      return pageHtml("Demande validée", `<div class="ic">\u2705</div><h1>Demande validée</h1><p>Merci. La demande <span class="acc">${v.reference || ""}</span> pour <b>${v.hotel_name || ""}</b> est maintenant validée.<br>L'équipe DSI Hotel en est informée.</p>`, "#256029");
+      return pageHtml("Demande validée", `<div class="ic">\u2705</div><h1>Demande validée</h1><p>Merci. La demande <span class="acc">${echapperHtml(v.reference)}</span> pour <b>${echapperHtml(v.hotel_name)}</b> est maintenant validée.<br>L'équipe DSI Hotel en est informée.</p>`, "#256029");
     }
 
     // ---------- ROUTE PUBLIQUE (GET) : refus d'une demande via lien email ----------
-    if (url.pathname === "/refuser" && request.method === "GET") {
+    if (url.pathname === "/refuser" && (request.method === "GET" || request.method === "POST")) {
       const token = url.searchParams.get("token") || "";
       const pageHtml = (titre, corps, couleur) => new Response(
         `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -1034,7 +1080,7 @@ const app = {
         .ic{font-size:46px;margin-bottom:8px}h1{color:#1a1a3e;font-size:21px;margin:6px 0 10px}p{color:#555;font-size:14px;line-height:1.6}
         .b{display:inline-block;margin-top:6px;font-size:12px;color:#888}.acc{color:${couleur};font-weight:700}</style></head>
         <body><div class="card">${corps}<div class="b">DSI Hotel • www.dsihotel.com</div></div></body></html>`,
-        { headers: { "Content-Type": "text/html; charset=utf-8", ...corsHeaders() } }
+        { headers: { "Content-Type": "text/html; charset=utf-8", ...ENTETES_PAGE } }
       );
       if (!token) return pageHtml("Lien invalide", '<div class="ic">\u26A0\uFE0F</div><h1>Lien invalide</h1><p>Ce lien est incomplet.</p>', "#B03A2E");
 
@@ -1042,8 +1088,17 @@ const app = {
       const vArr = await vRes.json().catch(() => []);
       const v = vArr[0];
       if (!v) return pageHtml("Lien inconnu", '<div class="ic">\u26A0\uFE0F</div><h1>Lien inconnu</h1><p>Cette demande est introuvable ou a expiré.</p>', "#B03A2E");
-      if (v.status === "validated") return pageHtml("Déjà validée", `<div class="ic">\u2705</div><h1>Déjà validée</h1><p>La demande <span class="acc">${v.reference || ""}</span> a déjà été validée et ne peut plus être refusée.</p>`, "#256029");
-      if (v.status === "refused") return pageHtml("Déjà refusée", `<div class="ic">\u26D4</div><h1>Déjà refusée</h1><p>La demande <span class="acc">${v.reference || ""}</span> a déjà été refusée.</p>`, "#B03A2E");
+
+      // Sécurité (10/12/2026) : un simple GET ne change plus rien. Les antivirus de messagerie
+      // (Safe Links, Mimecast…) ouvrent les liens des mails : ils validaient la demande à la place du validateur.
+      if (v.expire_le && new Date(v.expire_le).getTime() < Date.now()) return pageHtml("Lien expiré", '<div class="ic">\u23F3</div><h1>Lien expiré</h1><p>Ce lien a expiré. Demandez une nouvelle validation à l\'établissement.</p>', "#B03A2E");
+      if (request.method === "GET" && (v.status === "pending" || !v.status)) {
+        const action = url.pathname === "/valider" ? "Valider" : "Refuser";
+        const coul = url.pathname === "/valider" ? "#2E7D32" : "#B03A2E";
+        return pageHtml(action + " la demande", `<div class="ic">${url.pathname === "/valider" ? "\u2705" : "\u26D4"}</div><h1>${action} la demande ?</h1><p>Demande <span class="acc">${echapperHtml(v.reference)}</span> pour <b>${echapperHtml(v.hotel_name)}</b><br>${echapperHtml(v.titre)}</p><form method="POST" action="${url.pathname}?token=${encodeURIComponent(token)}"><button type="submit" style="background:${coul};color:#fff;border:0;border-radius:8px;padding:12px 26px;font-weight:600;font-size:15px;cursor:pointer">${action}</button></form>`, coul);
+      }
+      if (v.status === "validated") return pageHtml("Déjà validée", `<div class="ic">\u2705</div><h1>Déjà validée</h1><p>La demande <span class="acc">${echapperHtml(v.reference)}</span> a déjà été validée et ne peut plus être refusée.</p>`, "#256029");
+      if (v.status === "refused") return pageHtml("Déjà refusée", `<div class="ic">\u26D4</div><h1>Déjà refusée</h1><p>La demande <span class="acc">${echapperHtml(v.reference)}</span> a déjà été refusée.</p>`, "#B03A2E");
 
       const ip = request.headers.get("CF-Connecting-IP") || "";
       const dateRef = new Date().toLocaleString("fr-FR");
@@ -1083,7 +1138,7 @@ const app = {
         } catch (e) {}
       }
 
-      return pageHtml("Demande refusée", `<div class="ic">\u26D4</div><h1>Demande refusée</h1><p>La demande <span class="acc">${v.reference || ""}</span> pour <b>${v.hotel_name || ""}</b> a été refusée.<br>Le demandeur et l'équipe DSI Hotel en sont informés.</p>`, "#B03A2E");
+      return pageHtml("Demande refusée", `<div class="ic">\u26D4</div><h1>Demande refusée</h1><p>La demande <span class="acc">${echapperHtml(v.reference)}</span> pour <b>${echapperHtml(v.hotel_name)}</b> a été refusée.<br>Le demandeur et l'équipe DSI Hotel en sont informés.</p>`, "#B03A2E");
     }
 
     if (request.method !== "POST") {
@@ -1189,6 +1244,7 @@ const app = {
     // Démarrer l'enrôlement d'un nouvel appareil : génère un secret + QR.
     // Nécessite une session valide (mot de passe déjà saisi).
     if (url.pathname === "/totp/enroll-start") {
+      return json({ error: "Route désactivée : la MFA passe par Supabase Auth" }, 410);
       const user = await verifySession(request, env);
       if (!user) return json({ error: "Session requise" }, 401);
       const body = await request.json();
@@ -1208,6 +1264,7 @@ const app = {
 
     // Vérifier le 1er code et enregistrer l'appareil EN ATTENTE de validation DSI.
     if (url.pathname === "/totp/enroll-verify") {
+      return json({ error: "Route désactivée : la MFA passe par Supabase Auth" }, 410);
       const user = await verifySession(request, env);
       if (!user) return json({ error: "Session requise" }, 401);
       const body = await request.json();
@@ -1239,6 +1296,7 @@ const app = {
 
     // Vérifier un code à la connexion : teste contre TOUS les appareils APPROUVÉS de l'hôtel.
     if (url.pathname === "/totp/verify") {
+      return json({ error: "Route désactivée : la MFA passe par Supabase Auth" }, 410);
       const user = await verifySession(request, env);
       if (!user) return json({ error: "Session requise" }, 401);
       const body = await request.json();
@@ -1272,6 +1330,7 @@ const app = {
 
     // Statut des appareils pour le compte courant (pour la page "Mes téléphones" côté client).
     if (url.pathname === "/totp/my-devices") {
+      return json({ error: "Route désactivée : la MFA passe par Supabase Auth" }, 410);
       const user = await verifySession(request, env);
       if (!user) return json({ error: "Session requise" }, 401);
       const email = (user.email || "").toLowerCase();
@@ -1433,9 +1492,11 @@ const app = {
     if (url.pathname === "/notify-projet") {
       try {
         const admin = await verifyAdmin(request, env);
-        if (!admin) return json({ error: "Non autorisé : connexion admin requise" }, 401);
+        if (!admin) return json({ error: "Non autorisé : connexion admin avec double authentification requise" }, 401);
 
         const body = await request.json();
+        const idsKo = idsInvalides(body);
+        if (idsKo.length) return json({ error: "Identifiant invalide : " + idsKo.join(", ") }, 400);
         const {
           titre,
           description,
@@ -1596,9 +1657,11 @@ Accéder aux projets : ${lienPortail}`;
         }
 
         const admin = await verifyAdmin(request, env);
-        if (!admin) return json({ error: "Non autorisé : connexion admin requise" }, 401);
+        if (!admin) return json({ error: "Non autorisé : connexion admin avec double authentification requise" }, 401);
 
         const body = await request.json();
+        const idsKo = idsInvalides(body);
+        if (idsKo.length) return json({ error: "Identifiant invalide : " + idsKo.join(", ") }, 400);
 
         // ================= PLANNING D'ÉQUIPE (calendrier Outlook partagé) =================
         // Lit / écrit le calendrier de la boîte PLANNING_MAILBOX (défaut info@dsihotel.fr)
@@ -1798,6 +1861,7 @@ Accéder aux projets : ${lienPortail}`;
 
         // --- Ajouter un compte à un hôtel existant (situation B) ---
         // --- TOTP : lister les appareils (tous hôtels ou un hôtel) pour validation DSI ---
+        if (url.pathname.startsWith("/admin/totp-")) return json({ error: "Route désactivée" }, 410);
         if (url.pathname === "/admin/totp-list") {
           const { hotelId, onlyPending } = body;
           let query = `${env.SUPABASE_URL}/rest/v1/hotel_totp_devices?select=id,hotel_id,device_name,status,created_at,approved_at,approved_by,last_used_at&order=created_at.desc`;
@@ -2016,6 +2080,13 @@ Accéder aux projets : ${lienPortail}`;
           // Recherche sur l'adresse EXACTE (l'ancien ?email= pouvait renvoyer un autre compte).
           const targetUser = await trouverUserParEmail(env, userEmail);
           if (!targetUser) return json({ error: "Utilisateur introuvable" }, 404);
+          // Sécurité (10/12/2026) : un admin ne peut plus changer le mot de passe d'un autre admin
+          // ni du super-admin — sinon un seul compte admin compromis prend le contrôle de tout.
+          if (String(targetUser.email || "").toLowerCase() === SUPERADMIN_EMAIL) return json({ error: "Le mot de passe du super-admin se change depuis son propre compte" }, 403);
+          const cibleProf = await fetch(`${env.SUPABASE_URL}/rest/v1/profiles?id=eq.${targetUser.id}&select=role`, { headers: sbHeaders(env) }).then(r => r.json()).catch(() => []);
+          const cibleAdmin = Array.isArray(cibleProf) && cibleProf[0] && cibleProf[0].role === "admin";
+          if (cibleAdmin && !(await verifySuperAdmin(request, env))) return json({ error: "Mot de passe d'un administrateur : réservé au super-admin" }, 403);
+          if (String(newPassword).length < 12) return json({ error: "Mot de passe trop court (12 caractères minimum)" }, 400);
 
           const updateRes = await fetch(`${env.SUPABASE_URL}/auth/v1/admin/users/${targetUser.id}`, {
             method: "PUT",

@@ -47,8 +47,10 @@ if (-not $dejaLa) {
     $h = (Get-FileHash $exe -Algorithm SHA256).Hash
     if ($h -ne $Sha256) { Remove-Item $exe -Force -ErrorAction SilentlyContinue; $R.status = 'refuse'; $R.problems += "Empreinte du fichier inattendue ($h) : installation refusée"; Send; exit 0 }
     $sig = Get-AuthenticodeSignature $exe
-    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Oracle America') {
-        Remove-Item $exe -Force -ErrorAction SilentlyContinue; $R.status = 'refuse'; $R.problems += "Signature Oracle absente ou invalide ($($sig.Status)) : installation refusée"; Send; exit 0
+    # Le sujet du certificat s'écrit avec des guillemets : CN="Oracle America, Inc.", O="Oracle America, Inc.", …
+    $signataire = "$($sig.SignerCertificate.Subject)"
+    if ($sig.Status -ne 'Valid' -or $signataire -notmatch 'O="?Oracle America') {
+        Remove-Item $exe -Force -ErrorAction SilentlyContinue; $R.status = 'refuse'; $R.problems += "Signature Oracle absente ou invalide (statut $($sig.Status), signataire : $signataire) : installation refusée"; Send; exit 0
     }
     $R.actions += 'Fichier vérifié (empreinte et signature Oracle America)'
 

@@ -8,6 +8,26 @@
 // collecte : fonction Edge « veille » (supabase/functions/veille), appelée par la page quand les données ont plus d'une heure.
 // Installation des mises à jour : route /patch/apply du Worker dsi-hotel-agent (NinjaOne).
 // Les états sont internes au composant VeilleSecurite : app.js ne lui passe que les props ci-dessous.
+// Nature d'une mise à jour en attente (titre NinjaOne) : Windows (KB) ou autre produit Microsoft à lancer via NinjaOne.
+// Windows Update de Server 2016/2019 ne montre pas SQL Server, .NET ni Office tant que « autres produits Microsoft » n'est pas coché :
+// d'où des machines « à jour » côté Windows mais en attente côté NinjaOne.
+const VEI_MAJ_GENRES = [
+  [/SQL Server/i, "SQL Server", "#B54708", "#FFF0DB"],
+  [/\.NET|dotnet/i, ".NET", "#6B46C1", "#F1EBFD"],
+  [/\bOffice\b|Microsoft 365|\bVisio\b|\bOutlook\b|\bExchange\b/i, "Office", "#C05621", "#FDEBDD"],
+  [/Defender|Malicious Software Removal|suppression de logiciels malveillants|Antimalware/i, "Outil Microsoft", "#555", "#EDEDF2"],
+  [/^Windows 1[01],? version \w+$/i, "Mise à niveau Windows", "#0E7490", "#E0F4F8"],
+  [/Windows|Cumulative Update|Servicing Stack|Security Update|Rollup|Correctif|Mise à jour|Update|KB\s?\d{6,8}/i, "Windows", "#1D4ED8", "#E6EEFE"],
+];
+// Produits que Windows Update n'affiche pas par défaut (option « autres produits Microsoft » non cochée)
+const VEI_MAJ_HORS_WU = ["SQL Server", "Office"];
+function veiGenreMaj(titre) {
+  const t = String(titre || "");
+  const g = VEI_MAJ_GENRES.find(([re]) => re.test(t)) || [null, "Autre", "#666", "#EDEDF2"];
+  const kb = (t.match(/KB\s?(\d{6,8})/i) || [])[1] || null;
+  return { genre: g[1], couleur: g[2], fond: g[3], kb: kb ? "KB" + kb : null, titre: t };
+}
+
 function Page_veille(ctx) {
   const { hotels, isMobile, profile, adminFromName, setVeilleNbUrgent } = ctx;
   return React.createElement(VeilleSecurite, { hotels, isMobile, profile, adminFromName, setVeilleNbUrgent });
@@ -255,7 +275,7 @@ function VeilleSecurite({ hotels, isMobile, profile, adminFromName, setVeilleNbU
       td(cle ? e('div', null, chipsCve(cvesDe(cle)), urgBadge(urg)) : e('span', { style: { color: "#888" } }, "plus aucun correctif de l'éditeur")),
       td(e('span', null, e('b', null, [p ? p + " poste" + (p > 1 ? "s" : "") : "", s ? s + " serveur" + (s > 1 ? "s" : "") + (fin ? "/hôte" + (s > 1 ? "s" : "") : "") : ""].filter(Boolean).join(" · ") || "0"), e('small', { style: { display: "block", color: "#888", marginTop: 2 } }, nbHotels(ms) + " hôtel" + (nbHotels(ms) > 1 ? "s" : "")))),
       td(fin ? etat("non corrigeable", "r") : urg ? etat("à installer", "r") : etat("en attente", "o")),
-      td(e('span', null, btn("👁 Machines", () => setModal({ type: "machines", titre: nom, ms })), " ",
+      td(e('span', null, btn("👁 Machines", () => setModal({ type: "machines", titre: nom, ms, detailMaj: typeMaj === "os" && !fin })), " ",
         fin ? btn("🎫 Ticket", () => setModal({ type: "ticket", a: null, titre: nom + " en fin de support : prévoir le remplacement (" + ms.length + " machines)", texte: "Machines concernées :\n" + ms.map(m => "- " + m.nom + " (" + nomHotel(m.hotel_id) + ")").join("\n") }))
           : btn("⬇ Installer", () => setModal({ type: "installer", objet: nom, cible: typeMaj, ms }), { or: true })), true));
   }
@@ -347,8 +367,8 @@ function VeilleSecurite({ hotels, isMobile, profile, adminFromName, setVeilleNbU
   // ---------- Fenêtres ----------
   function fenetre() {
     const fermer = () => setModal(null);
-    const cadre = (kicker, titre, corps, pied) => e('div', { onClick: ev => { if (ev.target === ev.currentTarget) fermer(); }, style: { position: "fixed", inset: 0, background: "rgba(15,15,36,.55)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 250, padding: 20 } },
-      e('div', { style: { background: "white", borderRadius: 16, width: 620, maxWidth: "100%", maxHeight: "calc(100vh - 40px)", display: "flex", flexDirection: "column", boxShadow: "0 24px 60px rgba(15,15,36,.35)", overflow: "hidden" } },
+    const cadre = (kicker, titre, corps, pied, large) => e('div', { onClick: ev => { if (ev.target === ev.currentTarget) fermer(); }, style: { position: "fixed", inset: 0, background: "rgba(15,15,36,.55)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 250, padding: 20 } },
+      e('div', { style: { background: "white", borderRadius: 16, width: large || 620, maxWidth: "100%", maxHeight: "calc(100vh - 40px)", display: "flex", flexDirection: "column", boxShadow: "0 24px 60px rgba(15,15,36,.35)", overflow: "hidden" } },
         e('div', { style: { background: SB, color: "white", padding: "16px 20px", display: "flex", gap: 10 } },
           e('div', { style: { flex: 1 } }, e('div', { style: { color: G, fontSize: 10.5, fontWeight: 700, letterSpacing: "1.2px", textTransform: "uppercase" } }, kicker), e('div', { style: { fontSize: 16, fontWeight: 600, marginTop: 3 } }, titre)),
           e('button', { onClick: fermer, style: { background: "none", border: 0, color: "rgba(255,255,255,.7)", fontSize: 18, cursor: "pointer" } }, "✕")),
@@ -366,13 +386,45 @@ function VeilleSecurite({ hotels, isMobile, profile, adminFromName, setVeilleNbU
         [btn("Fermer", fermer), actions(a)]);
     }
     if (m.type === "machines") {
+      const det = !!m.detailMaj;
+      const genresDe = (x) => (x.maj_liste || []).map(veiGenreMaj);
+      // Compteurs par nature, pour l'en-tête : « 80 avec une mise à jour Windows, 12 avec SQL Server seulement… »
+      const resume = {};
+      if (det) m.ms.forEach(x => { [...new Set(genresDe(x).map(g => g.genre))].forEach(g => { resume[g] = (resume[g] || 0) + 1; }); });
+      const seulementAutre = det ? m.ms.filter(x => { const g = genresDe(x); return g.length && g.every(y => VEI_MAJ_HORS_WU.includes(y.genre) || y.genre === "Autre"); }).length : 0;
+      const pastilleMaj = (g, i) => e('div', { key: i, title: g.titre, style: { display: "flex", alignItems: "baseline", gap: 6, marginBottom: 3, lineHeight: 1.35 } },
+        e('span', { style: { fontSize: 10, fontWeight: 700, borderRadius: 8, padding: "1px 6px", whiteSpace: "nowrap", color: g.couleur, background: g.fond } }, g.genre),
+        g.kb ? e('a', { href: "https://www.catalog.update.microsoft.com/Search.aspx?q=" + g.kb, target: "_blank", rel: "noopener noreferrer", title: "Voir " + g.kb + " dans le catalogue Microsoft Update",
+          style: { fontFamily: "ui-monospace,Consolas,monospace", fontSize: 11, fontWeight: 700, color: "#1a1a3e", whiteSpace: "nowrap" } }, g.kb) : null,
+        g.genre !== "Windows" || !g.kb ? e('span', { style: { fontSize: 11, color: "#666" } }, g.titre.replace(/\s*\(KB\s?\d+\)\s*/i, " ").trim().slice(0, 60)) : null);
+      const colMaj = (x) => {
+        const g = genresDe(x);
+        if (!g.length) return e('span', { style: { color: "#aaa" } }, "—");
+        const autre = g.some(y => VEI_MAJ_HORS_WU.includes(y.genre));
+        return e('div', null, g.slice(0, 4).map(pastilleMaj), g.length > 4 ? e('small', { style: { color: "#888" } }, "+ " + (g.length - 4) + " autre(s)") : null,
+          (x.maj_echec || 0) > 0 ? e('small', { style: { display: "block", color: "#B42318", fontWeight: 600 } }, x.maj_echec + " en échec") : null,
+          autre ? e('small', { style: { display: "block", color: "#8a5a10", marginTop: 2 } }, "SQL Server / Office : absent de Windows Update (sauf « autres produits Microsoft » coché), à lancer via NinjaOne") : null);
+      };
+      const tri = m.ms.slice().sort((x, y) => ((x.type === "Poste") - (y.type === "Poste")) || nomHotel(x.hotel_id).localeCompare(nomHotel(y.hotel_id)) || String(x.nom).localeCompare(String(y.nom)));
+      const entetes = ["Machine", "Établissement", "Type", "Système", ...(det ? ["En attente"] : []), "État", ""];
       return cadre("NinjaOne · inventaire", m.titre + " (" + m.ms.length + ")",
-        e('table', { style: { width: "100%", borderCollapse: "collapse", fontSize: 12.5 } },
-          e('thead', null, e('tr', null, ["Machine", "Établissement", "Type", "Système", "État", ""].map(h => e('th', { key: h, style: { textAlign: "left", fontSize: 10.5, color: "#6B7090", textTransform: "uppercase", padding: "6px 8px", borderBottom: "1px solid #E8E8F0" } }, h)))),
-          e('tbody', null, /* serveurs et hôtes d'abord, puis les postes */ m.ms.slice().sort((x, y) => ((x.type === "Poste") - (y.type === "Poste")) || nomHotel(x.hotel_id).localeCompare(nomHotel(y.hotel_id)) || String(x.nom).localeCompare(String(y.nom))).map(x => e('tr', { key: x.ninja_id },
-            [e('a', { href: NINJA_CONSOLE_URL + "/#/deviceDashboard/" + x.ninja_id + "/overview", target: "_blank", rel: "noopener noreferrer", title: "Ouvrir la fiche de " + x.nom + " dans NinjaOne", style: { fontFamily: "ui-monospace,Consolas,monospace", fontSize: 11.5, fontWeight: 700, color: "#1a1a3e" } }, x.nom), nomHotel(x.hotel_id), x.type, (x.os || "") + (x.os_build ? " (" + x.os_build + ")" : ""), x.en_ligne ? etat("en ligne", "v") : etat("hors ligne", "r"),
-              e('a', { href: NINJA_CONSOLE_URL + "/#/deviceDashboard/" + x.ninja_id + "/overview", target: "_blank", rel: "noopener noreferrer", style: { fontSize: 11.5, color: "#2B6CB0", fontWeight: 600, textDecoration: "none", whiteSpace: "nowrap" } }, "NinjaOne ↗")].map((c, i) => e('td', { key: i, style: { padding: "6px 8px", borderBottom: "1px solid #F4F4F8" } }, c)))))),
-        [e('a', { key: "nj", href: NINJA_CONSOLE_URL, target: "_blank", rel: "noopener noreferrer", style: { marginRight: "auto", alignSelf: "center", fontSize: 12.5, color: "#2B6CB0", fontWeight: 600, textDecoration: "none" } }, "Ouvrir la console NinjaOne ↗"), btn("Fermer", fermer)]);
+        e('div', null,
+          det && Object.keys(resume).length > 0 && e('div', { style: { display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginBottom: 10, fontSize: 12, color: "#555" } },
+            Object.entries(resume).sort((a, b) => b[1] - a[1]).map(([g, n]) => { const v = VEI_MAJ_GENRES.find(z => z[1] === g) || [null, g, "#666", "#EDEDF2"];
+              return e('span', { key: g, style: { fontSize: 11, fontWeight: 700, borderRadius: 10, padding: "2px 8px", color: v[2], background: v[3] } }, g + " : " + n); }),
+            seulementAutre > 0 ? e('span', null, "· " + seulementAutre + " machine" + (seulementAutre > 1 ? "s" : "") + " n'attend" + (seulementAutre > 1 ? "ent" : "") + " rien de Windows lui-même") : null),
+          e('table', { style: { width: "100%", borderCollapse: "collapse", fontSize: 12.5 } },
+            e('thead', null, e('tr', null, entetes.map((h, i) => e('th', { key: i, style: { textAlign: "left", fontSize: 10.5, color: "#6B7090", textTransform: "uppercase", padding: "6px 8px", borderBottom: "1px solid #E8E8F0" } }, h)))),
+            e('tbody', null, /* serveurs et hôtes d'abord, puis les postes */ tri.map(x => e('tr', { key: x.ninja_id },
+              [e('a', { href: NINJA_CONSOLE_URL + "/#/deviceDashboard/" + x.ninja_id + "/overview", target: "_blank", rel: "noopener noreferrer", title: "Ouvrir la fiche de " + x.nom + " dans NinjaOne", style: { fontFamily: "ui-monospace,Consolas,monospace", fontSize: 11.5, fontWeight: 700, color: "#1a1a3e" } }, x.nom), nomHotel(x.hotel_id), x.type, (x.os || "") + (x.os_build ? " (" + x.os_build + ")" : ""),
+                ...(det ? [colMaj(x)] : []),
+                x.en_ligne ? etat("en ligne", "v") : etat("hors ligne", "r"),
+                e('span', { style: { display: "flex", flexDirection: "column", gap: 5, alignItems: "flex-start" } },
+                  e('a', { href: NINJA_CONSOLE_URL + "/#/deviceDashboard/" + x.ninja_id + "/overview", target: "_blank", rel: "noopener noreferrer", style: { fontSize: 11.5, color: "#2B6CB0", fontWeight: 600, textDecoration: "none", whiteSpace: "nowrap" } }, "NinjaOne ↗"),
+                  det && x.en_ligne && (x.maj_liste || []).length > 0 ? btn("⬇ Installer", () => setModal({ type: "installer", objet: m.titre + " — " + x.nom, cible: "os", ms: [x] }), { title: "Lancer via NinjaOne l'installation des mises à jour approuvées de " + x.nom }) : null)
+              ].map((c, i) => e('td', { key: i, style: { padding: "6px 8px", borderBottom: "1px solid #F4F4F8", verticalAlign: "top" } }, c))))))),
+        [e('a', { key: "nj", href: NINJA_CONSOLE_URL, target: "_blank", rel: "noopener noreferrer", style: { marginRight: "auto", alignSelf: "center", fontSize: 12.5, color: "#2B6CB0", fontWeight: 600, textDecoration: "none" } }, "Ouvrir la console NinjaOne ↗"), btn("Fermer", fermer)],
+        det ? 940 : null);
     }
     if (m.type === "ticket") return e(VeilleTicket, { a: m.a, titre: m.titre, texte: m.texte, hotels, moi, profile, fermer, cadre, btn,
       fait: async (ref) => { fermer(); if (m.a) await majArticle(m.a, { ticket_ref: ref }); montrer("🎫 Ticket " + ref + " créé. Il est dans Support › Tickets."); } });

@@ -164,7 +164,7 @@ function Page_backups(ctx) {
         bkFetchedAt && React.createElement('span', { style: { fontSize: 11, color: "#999" } }, "Dernière lecture : " + fmtDateHeureFr2(bkFetchedAt)),
         null
       ),
-      ongletsBarre([["tout", "Tout"], ["checkcentral", "CheckCentral"], ["veeam", "Veeam direct"], ["comparaison", "⇄ Comparaison"]], bkVue, choisirBkVue),
+      // Onglets Tout / CheckCentral / Veeam direct / Comparaison retirés (déc. 2026) : vue « Tout » uniquement
       // Fenêtre de test / lancement des alertes sauvegardes
       bkAlerte && React.createElement('div', { onClick: e => { if (e.target === e.currentTarget && !bkAlerte.loading) setBkAlerte(null); }, style: { position: "fixed", inset: 0, background: "rgba(15,15,36,.55)", zIndex: 90, display: "flex", alignItems: "flex-start", justifyContent: "center", padding: isMobile ? 12 : "40px 20px", overflowY: "auto" } },
         React.createElement('div', { style: { background: "white", borderRadius: 12, width: "100%", maxWidth: 760, padding: isMobile ? 16 : 22, boxShadow: "0 12px 40px rgba(0,0,0,.25)", marginBottom: 30 } },

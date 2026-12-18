@@ -4599,7 +4599,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   const [bkVeeamHist, setBkVeeamHist] = useState({}); // { job_id: "loading" | { erreur } | [runs] } — Veeam direct
   const [bkVeeamRuns, setBkVeeamRuns] = useState({}); // { job_id: [{ id, t, s }] } — 10 dernières exécutions (frise)
   const [bkRapport, setBkRapport] = useState(null);
-  const [bkVue, setBkVue] = useState(() => { try { return localStorage.getItem("bkVue") || "tout"; } catch (e) { return "tout"; } }); // tout | checkcentral | veeam | comparaison
+  const [bkVue, setBkVue] = useState("tout"); // sous-onglets retirés (déc. 2026) : toujours la vue « Tout » // tout | checkcentral | veeam | comparaison
   const [bkCmpOpen, setBkCmpOpen] = useState({});
   const [bkFiltreSt, setBkFiltreSt] = useState([]); // rangs de statut affichés (vide = tous) : 3 OK, 1 avertissement, 0 échec, 2 pause/attente
   const choisirBkVue = (v) => { setBkVue(v); try { localStorage.setItem("bkVue", v); } catch (e) {} };   // rapport Veeam ouvert : { titre, chargement, html, texte, erreur, run }

@@ -2917,7 +2917,7 @@ async function auditMaj(env, hotelId, domaine, champs) {
 }
 async function auditHotel(env, hotelId) {
   if (!uuidValide(hotelId)) return null;
-  const r = await sbJson(env, `hotels?id=eq.${hotelId}&select=id,name,ninjaone_nom,audit_securite`);
+  const r = await sbJson(env, `hotels?id=eq.${hotelId}&select=id,name,ninjaone_nom,audit_securite,audit_ad`);
   return (r && r[0]) || null;
 }
 
@@ -3161,11 +3161,12 @@ async function auditCronTick(env, maintenant) {
   const h = heureParis(maintenant);
   if (h < 6 || h >= 12) return false;
   const seuil = debutJourParis(maintenant).getTime() + 6 * 3600000;
-  const hotels = await sbJson(env, "hotels?audit_securite=eq.true&select=id,name,ninjaone_nom").catch(() => []);
+  // audit_securite : audit complet (AD + Microsoft 365, visible du superviseur) ; audit_ad : liste AD seule (interne DSI)
+  const hotels = await sbJson(env, "hotels?or=(audit_securite.eq.true,audit_ad.eq.true)&select=id,name,ninjaone_nom,audit_securite,audit_ad").catch(() => []);
   if (!hotels || !hotels.length) return false;
   const lignes = await sbJson(env, `audit_securite?hotel_id=in.(${hotels.map(x => x.id).join(",")})&select=hotel_id,domaine,demande_le`).catch(() => []);
   for (const hotel of hotels) {
-    for (const domaine of ["m365", "ad"]) {
+    for (const domaine of (hotel.audit_securite ? ["m365", "ad"] : ["ad"])) {
       const l = (lignes || []).find(x => x.hotel_id === hotel.id && x.domaine === domaine);
       if (l && l.demande_le && new Date(l.demande_le).getTime() >= seuil) continue;
       const r = domaine === "ad" ? await auditAdLancer(env, hotel) : await auditM365(env, hotel);
@@ -3179,9 +3180,10 @@ async function auditCronTick(env, maintenant) {
 async function routeAuditActualiser(env, body) {
   const hotel = await auditHotel(env, body.hotelId);
   if (!hotel) return { status: 404, body: { error: "Établissement introuvable" } };
-  if (!hotel.audit_securite) return { status: 400, body: { error: "L'audit sécurité n'est pas activé pour cet établissement (hotels.audit_securite)." } };
+  if (!hotel.audit_securite && !hotel.audit_ad) return { status: 400, body: { error: "L'audit sécurité n'est pas activé pour cet établissement (hotels.audit_securite / audit_ad)." } };
   const domaine = body.domaine === "ad" ? "ad" : body.domaine === "m365" ? "m365" : null;
   if (!domaine) return { status: 400, body: { error: "domaine : « ad » ou « m365 »" } };
+  if (domaine === "m365" && !hotel.audit_securite) return { status: 400, body: { error: "Seul l'Active Directory est suivi pour cet établissement (audit_ad)." } };
   const r = domaine === "ad" ? await auditAdLancer(env, hotel) : await auditM365(env, hotel);
   return { status: r.ok ? 200 : 502, body: r.ok ? r : { error: r.erreur } };
 }

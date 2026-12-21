@@ -52,3 +52,8 @@ on conflict (cle) do nothing;
 
 -- 4) Activation pour VOCO - Clichy
 update public.hotels set audit_securite = true where id = 'c1e4b815-e842-41fc-ab8b-e57d00d7705b';
+
+-- 21/12/2026 : liste des comptes Active Directory pour tous les hôtels avec AD, en lecture seule et INTERNE DSI Hotel.
+-- audit_securite = audit complet (AD + Microsoft 365), visible aussi du superviseur de l'hôtel ;
+-- audit_ad = Active Directory seul, visible des seuls administrateurs (la politique superviseur ne regarde que audit_securite).
+alter table public.hotels add column if not exists audit_ad boolean not null default false;

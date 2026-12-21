@@ -101,7 +101,8 @@ function audConstatsM365(d) {
 
 function AuditSecurite({ hotels, isAdmin, myHotelId, mesHotels, setPage, isMobile }) {
   const hc = React.createElement;
-  const eligibles = (hotels || []).filter(x => x.audit_securite).sort((a, b) => String(a.name).localeCompare(String(b.name), "fr"));
+  // Admins : hôtels avec l'audit complet (audit_securite, visible aussi du superviseur) ou l'AD seul (audit_ad, interne DSI)
+  const eligibles = (hotels || []).filter(x => x.audit_securite || (isAdmin && x.audit_ad)).sort((a, b) => String(a.name).localeCompare(String(b.name), "fr"));
   const [hotelSel, setHotelSel] = React.useState(isAdmin ? ((eligibles[0] && eligibles[0].id) || "") : myHotelId);
   React.useEffect(() => { if (isAdmin && !hotelSel && eligibles[0]) setHotelSel(eligibles[0].id); }, [isAdmin, hotelSel, eligibles.length]);
   const hid = isAdmin ? hotelSel : myHotelId;
@@ -190,13 +191,13 @@ function AuditSecurite({ hotels, isAdmin, myHotelId, mesHotels, setPage, isMobil
       "Les données sont relues automatiquement chaque matin. Aucune modification n'est possible depuis cette page."),
     hc('div', { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 14 } },
       isAdmin && hc('select', { value: hotelSel, onChange: e => setHotelSel(e.target.value), style: { padding: "7px 10px", border: "1px solid #DDD", borderRadius: 7, fontSize: 12.5, minWidth: 220 } },
-        eligibles.length ? eligibles.map(x => hc('option', { key: x.id, value: x.id }, x.name)) : hc('option', { value: "" }, "Aucun établissement activé (hotels.audit_securite)")),
+        eligibles.length ? eligibles.map(x => hc('option', { key: x.id, value: x.id }, x.name + (x.audit_securite ? "" : " · AD seul (interne DSI)"))) : hc('option', { value: "" }, "Aucun établissement activé (hotels.audit_securite)")),
       hotel && hotel.logo_url && hc('img', { src: hotel.logo_url, alt: hotel.name, style: { height: 34, maxWidth: 120, objectFit: "contain", background: "white", border: "1px solid #E8E8F0", borderRadius: 7, padding: 3 } }),
       !isAdmin && hotel && hc('div', { style: { fontSize: 13, fontWeight: 600, color: "#1a1a3e" } }, hotel.name),
       hc('div', { style: { marginLeft: "auto", display: "flex", gap: 8, flexWrap: "wrap" } },
         btn(chargement ? "⏳" : "↻ Recharger", charger, false, chargement || !hid),
         isAdmin && btn(occupe === "ad" ? "⏳ AD…" : "🔄 Actualiser l'AD", () => actualiser("ad"), false, !!occupe || !hid),
-        isAdmin && btn(occupe === "m365" ? "⏳ Microsoft 365…" : "🔄 Actualiser Microsoft 365", () => actualiser("m365"), false, !!occupe || !hid))),
+        isAdmin && hotel && hotel.audit_securite && btn(occupe === "m365" ? "⏳ Microsoft 365…" : "🔄 Actualiser Microsoft 365", () => actualiser("m365"), false, !!occupe || !hid))),
     err && hc('div', { style: { fontSize: 12.5, marginBottom: 14, padding: "10px 13px", borderRadius: 8, background: "#FDECEC", border: "1px solid #F5B5B5", color: "#C53030" } }, err),
     hc('div', { style: { display: "flex", gap: 4, borderBottom: "1px solid #E8E8F0", marginBottom: 16, overflowX: "auto" } },
       ONGLETS.map(([k, l]) => hc('button', { key: k, onClick: () => { setOnglet(k); setRecherche(""); setFiltre("tous"); },

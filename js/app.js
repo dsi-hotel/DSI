@@ -8678,7 +8678,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
     mesHotels.map(h => React.createElement('option', { key: h.id, value: h.id, style: { color: "#111" } }, "🏨 " + h.name))
   );
 
-const auditSecuriteActif = !!((hotels || []).find(h => h.id === myHotelId) || {}).audit_securite;
+const auditSecuriteActif = (h => !!(h.audit_securite || h.audit_ad))((hotels || []).find(h => h.id === myHotelId) || {});
 const nav = isAdmin
     ? (() => {
         const items = ADMIN_SECTIONS.filter(sectionVisible).filter(s => !s.cache).filter(s => !(peutTdb && s.page === "completude")).map(s => ({ p: s.page, icon: s.icon, label: s.label, grp: s.grp }));

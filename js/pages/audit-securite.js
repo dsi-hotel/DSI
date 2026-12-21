@@ -101,8 +101,8 @@ function audConstatsM365(d) {
 
 function AuditSecurite({ hotels, isAdmin, myHotelId, mesHotels, setPage, isMobile }) {
   const hc = React.createElement;
-  // Admins : hôtels avec l'audit complet (audit_securite, visible aussi du superviseur) ou l'AD seul (audit_ad, interne DSI)
-  const eligibles = (hotels || []).filter(x => x.audit_securite || (isAdmin && x.audit_ad)).sort((a, b) => String(a.name).localeCompare(String(b.name), "fr"));
+  // Hôtels avec l'audit complet (audit_securite : AD + Microsoft 365) ou l'AD seul (audit_ad)
+  const eligibles = (hotels || []).filter(x => x.audit_securite || x.audit_ad).sort((a, b) => String(a.name).localeCompare(String(b.name), "fr"));
   const [hotelSel, setHotelSel] = React.useState(isAdmin ? ((eligibles[0] && eligibles[0].id) || "") : myHotelId);
   React.useEffect(() => { if (isAdmin && !hotelSel && eligibles[0]) setHotelSel(eligibles[0].id); }, [isAdmin, hotelSel, eligibles.length]);
   const hid = isAdmin ? hotelSel : myHotelId;
@@ -184,14 +184,16 @@ function AuditSecurite({ hotels, isAdmin, myHotelId, mesHotels, setPage, isMobil
   const filtres = (opts) => hc('select', { value: filtre, onChange: e => setFiltre(e.target.value), style: { padding: "7px 10px", border: "1px solid #DDD", borderRadius: 7, fontSize: 12.5 } }, opts.map(([v, l]) => hc('option', { key: v, value: v }, l)));
 
   // ---------- en-tête ----------
-  const ONGLETS = [["synthese", "Synthèse"], ["ad", "Active Directory"], ["m365", "Microsoft 365"], ["veeam", "Sauvegardes"]];
+  // Hôtel en « AD seul » (audit_ad) : pas de Microsoft 365 dans cette page
+  const avecM365 = !!(hotel && hotel.audit_securite);
+  const ONGLETS = [["synthese", "Synthèse"], ["ad", "Active Directory"], ...(avecM365 ? [["m365", "Microsoft 365"]] : []), ["veeam", "Sauvegardes"]];
   const entete = hc('div', null,
     hc('div', { style: { fontSize: 12.5, color: "#888", marginBottom: 14, lineHeight: 1.6 } },
-      "Vue en lecture seule de la sécurité de " + (isAdmin ? "l'établissement" : "votre établissement") + " : comptes et droits de l'Active Directory, comptes, administrateurs, MFA, connexions et transferts de mails Microsoft 365, état des sauvegardes. " +
+      "Vue en lecture seule de la sécurité de " + (isAdmin ? "l'établissement" : "votre établissement") + " : comptes et droits de l'Active Directory" + (avecM365 ? ", comptes, administrateurs, MFA, connexions et transferts de mails Microsoft 365" : "") + ", état des sauvegardes. " +
       "Les données sont relues automatiquement chaque matin. Aucune modification n'est possible depuis cette page."),
     hc('div', { style: { display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 14 } },
       isAdmin && hc('select', { value: hotelSel, onChange: e => setHotelSel(e.target.value), style: { padding: "7px 10px", border: "1px solid #DDD", borderRadius: 7, fontSize: 12.5, minWidth: 220 } },
-        eligibles.length ? eligibles.map(x => hc('option', { key: x.id, value: x.id }, x.name + (x.audit_securite ? "" : " · AD seul (interne DSI)"))) : hc('option', { value: "" }, "Aucun établissement activé (hotels.audit_securite)")),
+        eligibles.length ? eligibles.map(x => hc('option', { key: x.id, value: x.id }, x.name + (x.audit_securite ? "" : " · AD seul"))) : hc('option', { value: "" }, "Aucun établissement activé (hotels.audit_securite)")),
       hotel && hotel.logo_url && hc('img', { src: hotel.logo_url, alt: hotel.name, style: { height: 34, maxWidth: 120, objectFit: "contain", background: "white", border: "1px solid #E8E8F0", borderRadius: 7, padding: 3 } }),
       !isAdmin && hotel && hc('div', { style: { fontSize: 13, fontWeight: 600, color: "#1a1a3e" } }, hotel.name),
       hc('div', { style: { marginLeft: "auto", display: "flex", gap: 8, flexWrap: "wrap" } },
@@ -289,7 +291,7 @@ function AuditSecurite({ hotels, isAdmin, myHotelId, mesHotels, setPage, isMobil
         ["administrateurs", adC.filter(x => x.p && x.a).length],
         ["comptes désactivés", adC.filter(x => !x.a).length],
         ["ordinateurs", ad && ad.ordinateurs ? ad.ordinateurs.total : null]], "ad"),
-      blocDomaine("Microsoft 365", "☁️", lignes.m365, cM3, [
+      avecM365 && blocDomaine("Microsoft 365", "☁️", lignes.m365, cM3, [
         ["comptes", m3 ? m3C.filter(x => x.actif && !x.invite).length : null],
         ["administrateurs", m3 ? m3C.filter(x => x.roles.length).length : null],
         ["sans MFA", m3 ? m3C.filter(x => x.actif && !x.invite && x.licencie && x.mfa === false).length : null],
@@ -425,5 +427,5 @@ function AuditSecurite({ hotels, isAdmin, myHotelId, mesHotels, setPage, isMobil
     btn("💾 Ouvrir la page Sauvegardes", () => setPage(isAdmin ? "backups" : "sauvegardes-client"), true));
 
   return hc('div', null, entete,
-    onglet === "synthese" ? vueSynthese() : onglet === "ad" ? vueAd() : onglet === "m365" ? vueM365() : vueVeeam());
+    onglet === "synthese" ? vueSynthese() : onglet === "ad" ? vueAd() : (onglet === "m365" && avecM365) ? vueM365() : onglet === "m365" ? vueSynthese() : vueVeeam());
 }

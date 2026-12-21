@@ -55,5 +55,16 @@ update public.hotels set audit_securite = true where id = 'c1e4b815-e842-41fc-ab
 
 -- 21/12/2026 : liste des comptes Active Directory pour tous les hôtels avec AD, en lecture seule et INTERNE DSI Hotel.
 -- audit_securite = audit complet (AD + Microsoft 365), visible aussi du superviseur de l'hôtel ;
--- audit_ad = Active Directory seul, visible des seuls administrateurs (la politique superviseur ne regarde que audit_securite).
+-- audit_ad = Active Directory seul (sans Microsoft 365), visible des administrateurs et, depuis le 21/12, du superviseur de l'hôtel.
 alter table public.hotels add column if not exists audit_ad boolean not null default false;
+
+-- 21/12/2026 (suite) : le superviseur voit aussi l'AD des hôtels en « AD seul » (audit_ad), jamais leur Microsoft 365.
+drop policy if exists audit_securite_superviseur on public.audit_securite;
+create policy audit_securite_superviseur on public.audit_securite for select to authenticated
+  using (
+    (select public."current_role"()) = 'supervisor'
+    and coalesce((select auth.jwt() ->> 'aal'), '') = 'aal2'
+    and hotel_id = (select public.current_hotel_id())
+    and exists (select 1 from public.hotels h where h.id = audit_securite.hotel_id
+                and (h.audit_securite or (h.audit_ad and audit_securite.domaine = 'ad')))
+  );

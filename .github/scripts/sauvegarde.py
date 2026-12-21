@@ -130,8 +130,17 @@ def sauvegarde_workers():
                             z.writestr(f"{rep}/{fichier}", part.get_payload(decode=True) or b"")
                     else:
                         z.writestr(f"{rep}/script.js", corps)
+                    # Sécurité (21/12/2026) : les variables de type « Texte » (plain_text) sont renvoyées
+                    # en clair par Cloudflare. On masque leur valeur : aucune valeur de variable ne doit
+                    # se retrouver sur SharePoint (audit Sergent Garcia du 21/12/2026).
+                    reglages = http("GET", f"{base}/{nom}/settings", headers=h).get("result") or {}
+                    for b in reglages.get("bindings") or []:
+                        if isinstance(b, dict) and "text" in b:
+                            b["text"] = "(valeur masquée)"
+                        if isinstance(b, dict) and b.get("type") == "json" and "json" in b:
+                            b["json"] = "(valeur masquée)"
                     z.writestr(f"{rep}/reglages.json",
-                               json.dumps(http("GET", f"{base}/{nom}/settings", headers=h).get("result"), indent=2, ensure_ascii=False))
+                               json.dumps(reglages, indent=2, ensure_ascii=False))
                     z.writestr(f"{rep}/crons.json",
                                json.dumps(http("GET", f"{base}/{nom}/schedules", headers=h).get("result"), indent=2, ensure_ascii=False))
                     z.writestr(f"{rep}/infos.json", json.dumps(s, indent=2, ensure_ascii=False))
@@ -142,8 +151,8 @@ def sauvegarde_workers():
                     print(f"  ✘ Worker {nom} : {e}")
         z.writestr("LISEZMOI.txt",
                    "Code des Workers Cloudflare au " + AUJ + ".\n"
-                   "Chaque dossier : fichiers du script, reglages.json (bindings, variables — les valeurs des\n"
-                   "secrets ne sont PAS exportées par Cloudflare), crons.json, infos.json.\n"
+                   "Chaque dossier : fichiers du script, reglages.json (bindings et noms des variables — aucune\n"
+                   "valeur n'est exportée : secrets et variables « Texte » sont masqués), crons.json, infos.json.\n"
                    "Restauration : recopier le script dans l'éditeur Cloudflare et recréer bindings/secrets/crons.\n")
     print(f"  {n} Workers sauvegardés")
     return (f"Workers-{AUJ}.zip", buf.getvalue())

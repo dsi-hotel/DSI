@@ -68,3 +68,16 @@ create policy audit_securite_superviseur on public.audit_securite for select to 
     and exists (select 1 from public.hotels h where h.id = audit_securite.hotel_id
                 and (h.audit_securite or (h.audit_ad and audit_securite.domaine = 'ad')))
   );
+
+-- 22/12/2026 : compte d'aperçu personnel d'un admin DSI (apercu.<nom>@dsihotel.fr, bouton « Espace Client »), connecté sans MFA
+-- par jeton à usage unique obtenu après la double authentification de l'admin : accepté comme un superviseur avec MFA.
+drop policy if exists audit_securite_superviseur on public.audit_securite;
+create policy audit_securite_superviseur on public.audit_securite for select to authenticated
+  using (
+    (select public."current_role"()) = 'supervisor'
+    and (coalesce((select auth.jwt() ->> 'aal'), '') = 'aal2'
+         or coalesce((select auth.jwt() -> 'app_metadata' ->> 'apercu_admin_id'), '') <> '')
+    and hotel_id = (select public.current_hotel_id())
+    and exists (select 1 from public.hotels h where h.id = audit_securite.hotel_id
+                and (h.audit_securite or (h.audit_ad and audit_securite.domaine = 'ad')))
+  );

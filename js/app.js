@@ -1048,11 +1048,11 @@ function App() {
     { key: "tickets",    page: "planning",           icon: "📅", label: "Planning équipe", grp: "org" },
     { key: "docs",       page: "completude",         icon: "🎯", label: "Tableau de bord hôtels", grp: "sec" },
     { key: "docs",       page: "backups",            icon: "💾", label: "Sauvegardes", grp: "sec" },
-    // Sécurité Anti Virus et Sécurité Microsoft : regroupées dans « Veille et sécurité » (onglets), retirées du menu (déc. 2026)
+    // Sécurité Anti Virus, Sécurité Microsoft, Licences M365 et Audit sécurité : regroupées dans « Veille et sécurité » (onglets), retirées du menu (déc. 2026)
     { key: "docs",       page: "sophos",             icon: "🔒", label: "Sécurité Anti Virus", grp: "sec", cache: true },
     { key: "docs",       page: "m365",               icon: "🛡️", label: "Sécurité Microsoft", grp: "sec", cache: true },
-    { key: "docs",       page: "licences-m365",      icon: "🪪", label: "Licences Microsoft 365", grp: "sec" },
-    { key: "docs",       page: "audit-securite",     icon: "🔎", label: "Audit sécurité (lecture seule)", grp: "sec" },
+    { key: "docs",       page: "licences-m365",      icon: "🪪", label: "Licences Microsoft 365", grp: "sec", cache: true },
+    { key: "docs",       page: "audit-securite",     icon: "🔎", label: "Audit sécurité (lecture seule)", grp: "sec", cache: true },
     { key: "docs",       page: "checklist",          icon: "✅", label: "Check-list", grp: "sec" },
     { key: "docs",       page: "inventaire",         icon: "🗄️", label: "Inventaire serveurs", grp: "sec" },
     { key: "tickets",    page: "rapport-jour",       icon: "📄", label: "Rapport du jour", grp: "rap" },

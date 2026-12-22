@@ -9130,9 +9130,6 @@ const nav = isAdmin
   if (page === "veille" && isAdmin) content = Page_veille({
     hotels, isMobile, profile, adminFromName: adminFromName(), setVeilleNbUrgent
   });
-  // Veille et sécurité : barre d'onglets Veille / Antivirus / Microsoft 365 au-dessus des trois pages
-  if ((page === "veille" || page === "sophos" || page === "m365") && isAdmin) content = React.createElement('div', null,
-    veilleOnglets({ page, go, soAlertes, soComptes, msTenants, msAlertes, veilleNbUrgent, isMobile }), content);
 
   if (page === "rapport-tickets" && isAdmin) content = Page_rapport_tickets({
     content, adressesConnues, destinatairesEnvoi, envoyerRapportTicketsEmail, fmtDateFr,
@@ -9159,6 +9156,10 @@ const nav = isAdmin
   if (page === "audit-securite" && (isAdmin || (isSupervisor && auditSecuriteActif))) content = Page_audit_securite({
     hotels, isAdmin, myHotelId, mesHotels, setPage, isMobile
   });
+
+  // Veille et sécurité (admin) : barre d'onglets Veille / Antivirus / Microsoft 365 / Licences M365 / Audit sécurité
+  if (PAGES_VEILLE.includes(page) && isAdmin) content = React.createElement('div', null,
+    veilleOnglets({ page, go, soAlertes, soComptes, msTenants, msAlertes, veilleNbUrgent, isMobile }), content);
 
   // ---------- CLIENT : SAUVEGARDES (superviseur : tâches Veeam de son établissement, 30 jours) ----------
   if (page === "sauvegardes-client" && isSupervisor) content = Page_sauvegardes_client({
@@ -9387,7 +9388,7 @@ const nav = isAdmin
             nb > 0 && React.createElement('span', { style: { width: 7, height: 7, borderRadius: 4, background: "#E53E3E", animation: "dsiPulseRouge 1.4s ease-in-out infinite" } }),
             React.createElement('span', { className: "dsi-chev" }, React.createElement('svg', { className: "dsi-ico", width: 12, height: 12, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2.6, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" }, React.createElement('path', { d: "M6 9l6 6 6-6" }))));
         }),
-        navSimples.filter(it => it.p !== "accueil" && it.p !== "tickets-admin").map(it => navLien(it.p, { key: it.p, className: "dsi-top dsi-lien" + ((page === it.p || (it.p === "veille" && (page === "sophos" || page === "m365"))) ? " cur" : "") },
+        navSimples.filter(it => it.p !== "accueil" && it.p !== "tickets-admin").map(it => navLien(it.p, { key: it.p, className: "dsi-top dsi-lien" + ((page === it.p || (it.p === "veille" && PAGES_VEILLE.includes(page))) ? " cur" : "") },
           it.label, it.p === "veille" && veilleNbUrgent > 0 && React.createElement('span', { style: { minWidth: 18, height: 18, padding: "0 5px", borderRadius: 9, background: "#D63B3B", color: "white", fontSize: 10.5, fontWeight: 700, display: "inline-flex", alignItems: "center", justifyContent: "center", marginLeft: 6 } }, veilleNbUrgent)))
       ),
       isAdmin && React.createElement('button', { onClick: ouvrirEspaceClient, disabled: apercuBusy, title: "Voir le portail comme un client",
@@ -9439,7 +9440,7 @@ const nav = isAdmin
     ? [{ p: "veille", label: "Veille" }, { p: "tickets-admin", label: "Tickets" }, { grp: "sec", label: "Sécurité" }, { grp: "rap", label: "Rapports" }, { grp: "cli", label: "Clients" }]
     : [{ p: "accueil", label: "Accueil" }, { p: "contact", label: "Demande" }, { p: "tickets-client", label: "Suivi" }, { p: "knowledge", label: "Procédures" }, { p: "mon-installation", label: "Infra" }];
   const onglets = ongletsCandidats.map(o => {
-    if (o.p) { const it = nav.find(i => i.p === o.p); return it ? { key: o.p, label: o.label, svg: o.p, emoji: it.icon, cible: o.p, actif: page === o.p || (o.p === "veille" && (page === "sophos" || page === "m365")) } : null; }
+    if (o.p) { const it = nav.find(i => i.p === o.p); return it ? { key: o.p, label: o.label, svg: o.p, emoji: it.icon, cible: o.p, actif: page === o.p || (o.p === "veille" && PAGES_VEILLE.includes(page)) } : null; }
     const g = nav.filter(i => i.grp === o.grp);
     if (!g.length) return null;
     return { key: "g-" + o.grp, label: o.label, svg: "_" + o.grp, emoji: (NAV_GROUPS[o.grp] || {}).icon, cible: g[0].p, actif: g.some(i => i.p === page) };

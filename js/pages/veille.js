@@ -61,14 +61,16 @@ function veilleOnglets(ctx) {
     ["veille", "📰 Veille", veilleNbUrgent > 0 ? pastille(veilleNbUrgent, "#D63B3B") : null],
     ["sophos", "🔒 Antivirus", soHautes > 0 ? pastille(soHautes, "#D63B3B") : soOuv > 0 ? pastille(soOuv, "#DD6B20") : null],
     ["m365", "🛡️ Microsoft 365", msOuv > 0 ? pastille(msOuv, "#D63B3B") : msErr > 0 ? pastille("⚠ " + msErr, "#DD6B20") : null],
+    ["licences-m365", "🪪 Licences Microsoft 365", null],
+    ["audit-securite", "🔎 Audit sécurité (lecture seule)", null],
   ];
   if (isMobile) {
-    const court = { veille: "Veille", sophos: "Antivirus", m365: "Microsoft 365" };
-    return e('div', { role: "tablist", style: { display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 6, padding: 5, background: "white", border: "1px solid #E2E4EE", borderRadius: 14, marginBottom: 14 } },
+    const court = { veille: "Veille", sophos: "Antivirus", m365: "M365", "licences-m365": "Licences", "audit-securite": "Audit" };
+    return e('div', { role: "tablist", style: { display: "grid", gridTemplateColumns: "repeat(" + ong.length + ", minmax(0, 1fr))", gap: 6, padding: 5, background: "white", border: "1px solid #E2E4EE", borderRadius: 14, marginBottom: 14 } },
       ong.map(([p, , b]) => {
         const on = page === p;
         return e('button', { key: p, type: "button", role: "tab", "aria-selected": on, onClick: () => go(p),
-          style: { minHeight: 48, border: 0, borderRadius: 10, background: on ? SB : "transparent", color: on ? "#E7C977" : "#1a1a3e", fontSize: 14, fontWeight: 700, fontFamily: "inherit", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 3, padding: "6px 4px" } },
+          style: { minHeight: 48, border: 0, borderRadius: 10, background: on ? SB : "transparent", color: on ? "#E7C977" : "#1a1a3e", fontSize: 12.5, fontWeight: 700, fontFamily: "inherit", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 3, padding: "6px 4px" } },
           e('span', { style: { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: "100%" } }, court[p]),
           b || e('span', { style: { fontSize: 10.5, fontWeight: 600, color: on ? "#C9C9DC" : "#8A90A0" } }, "RAS"));
       }));

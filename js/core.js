@@ -1305,3 +1305,6 @@ function _dessinerRapportTicketsPdf(jsPDF, opts) {
   window.addEventListener("scroll", placer, true);
   window.addEventListener("resize", placer);
 })();
+
+// Pages regroupées sous « Veille et sécurité » (barre d'onglets commune côté admin)
+const PAGES_VEILLE = ["veille", "sophos", "m365", "licences-m365", "audit-securite"];

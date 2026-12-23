@@ -794,7 +794,10 @@ function scriptsAutorises(scripts, procedure, auto, serveurs, roles) {
 //   Variables : M365_LECTURE_CLIENT_ID (Texte) · M365_LECTURE_SECRET (Secret)
 // ---------------------------------------------------------------------------
 const GRAPH_LECTURE = "https://graph.microsoft.com/v1.0";
-const RE_SUJET_M365 = /mot\s*de\s*passe|\bmdp\b|password|identifiant|connexion|connecter|outlook|teams|office|microsoft|\b365\b|bloqu|verrouill|authentif|\bmfa\b|authenticator|messagerie|bo[iî]te\s*mail/i;
+// Licences Microsoft 365 qui donnent les applications Office de bureau (Word, Excel, PowerPoint, Outlook)
+const SKU_OFFICE_BUREAU = ["SPB", "O365_BUSINESS_PREMIUM", "O365_BUSINESS", "OFFICESUBSCRIPTION", "SPE_E3", "SPE_E5", "ENTERPRISEPACK", "ENTERPRISEPREMIUM", "ENTERPRISEPREMIUM_NOPSTNCONF", "Microsoft_365_E3", "Microsoft_365_E5", "M365EDU_A3_FACULTY", "M365EDU_A5_FACULTY"];
+const NOMS_SKU_M365 = { SPB: "Microsoft 365 Business Premium", O365_BUSINESS_PREMIUM: "Microsoft 365 Business Standard", O365_BUSINESS_ESSENTIALS: "Microsoft 365 Business Basic (sans Office de bureau)", O365_BUSINESS: "Microsoft 365 Apps for business", OFFICESUBSCRIPTION: "Microsoft 365 Apps for enterprise", EXCHANGESTANDARD: "Exchange Online Plan 1 (messagerie seule)", EXCHANGEENTERPRISE: "Exchange Online Plan 2 (messagerie seule)", EXCHANGEDESKLESS: "Exchange Online Kiosk (messagerie seule)", STANDARDPACK: "Office 365 E1 (sans Office de bureau)", ENTERPRISEPACK: "Office 365 E3", SPE_E3: "Microsoft 365 E3", SPE_F1: "Microsoft 365 F3 (sans Office de bureau)", DESKLESSPACK: "Office 365 F3 (sans Office de bureau)" };
+const RE_SUJET_M365 = /mot\s*de\s*passe|\bmdp\b|password|identifiant|connexion|connecter|outlook|teams|office|microsoft|\b365\b|bloqu|verrouill|authentif|\bmfa\b|authenticator|messagerie|bo[iî]te\s*mail|excel|\bword\b|powerpoint|licen[cs]e|sans\s*licence|activ(er|ation)/i;
 const CODES_CONNEXION = {
   0: "connexion réussie",
   50126: "mauvais mot de passe saisi",
@@ -864,7 +867,7 @@ async function domainesTenant(env, tenantId) {
 async function diagnosticCompteM365(env, tenantId, upn, domaines, entraP1) {
   const adr = String(upn || "").trim().toLowerCase();
   const out = { compte: adr };
-  const sel = "id,displayName,userPrincipalName,mail,accountEnabled,lastPasswordChangeDateTime,passwordPolicies,onPremisesSyncEnabled,createdDateTime";
+  const sel = "id,displayName,userPrincipalName,mail,accountEnabled,lastPasswordChangeDateTime,passwordPolicies,onPremisesSyncEnabled,createdDateTime,assignedLicenses";
   // signInActivity ne se lit que par l'id (GUID), pas par l'adresse : lecture en deux temps
   let u = await graphLecture(env, tenantId, `/users/${encodeURIComponent(adr)}?$select=${sel}`);
   if (!u.ok && u.status === 404) {
@@ -876,6 +879,19 @@ async function diagnosticCompteM365(env, tenantId, upn, domaines, entraP1) {
   const x = u.data;
   out.nom = x.displayName; out.upn = x.userPrincipalName;
   out.actif = x.accountEnabled;
+  // Licences du compte (noms lisibles) et présence des applications Office de bureau (Word, Excel, Outlook…)
+  try {
+    const ids = (x.assignedLicenses || []).map(l => l.skuId);
+    let noms = ids;
+    if (ids.length) {
+      const sk = await graphLecture(env, tenantId, "/subscribedSkus?$select=skuId,skuPartNumber");
+      const parId = {};
+      if (sk.ok) for (const k of (sk.data.value || [])) parId[k.skuId] = k.skuPartNumber;
+      noms = ids.map(i => parId[i] || i);
+    }
+    out.licences = noms.map(n => NOMS_SKU_M365[n] || n);
+    out.office_de_bureau = noms.some(n => SKU_OFFICE_BUREAU.includes(n));
+  } catch (_) { out.licences = "illisibles"; }
   out.synchronise_depuis_ad = !!x.onPremisesSyncEnabled;
   out.cree_le = dateFr(x.createdDateTime);
   out.dernier_changement_mot_de_passe = dateFr(x.lastPasswordChangeDateTime);
@@ -920,6 +936,9 @@ async function diagnosticCompteM365(env, tenantId, upn, domaines, entraP1) {
   // Synthèse (aide à la lecture, l'agent reste juge)
   const s = [];
   if (out.actif === false) s.push("Le compte est DÉSACTIVÉ.");
+  if (Array.isArray(out.licences) && !out.licences.length) s.push("Le compte n'a AUCUNE licence Microsoft 365 : Office (Word, Excel…) affichera « Produit sans licence ».");
+  else if (Array.isArray(out.licences) && out.office_de_bureau === false) s.push("Les licences du compte (" + out.licences.join(", ") + ") ne donnent PAS Office de bureau : Word / Excel ne s'activent pas avec ce compte.");
+  else if (out.office_de_bureau === true) s.push("Le compte a bien une licence avec Office de bureau (" + out.licences.join(", ") + ") : si Office affiche « sans licence », l'utilisateur est sans doute connecté avec un autre compte, ou l'activation est à refaire (Fichier > Compte).");
   if (/^EXPIRÉ/.test(out.expiration_mot_de_passe || "")) s.push("Le mot de passe a expiré.");
   const chg = Array.isArray(out.journal_audit_30_jours) ? out.journal_audit_30_jours.filter(a => /password|mot de passe/i.test(a.action || "")) : [];
   if (chg.length) s.push("Mot de passe changé/réinitialisé : " + chg.map(a => a.le + " (" + a.action + (a.par ? ", par " + a.par : "") + ")").join(" ; ") + ".");

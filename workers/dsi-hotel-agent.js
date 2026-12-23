@@ -985,10 +985,23 @@ async function contexteM365(env, hotel, t, msgs) {
     if (!adresses.length) return { ...base, comptes: [], info: "aucune adresse des domaines Microsoft 365 de l'hôtel n'est citée dans le texte du ticket (regarde les captures : si une adresse de ces domaines y figure, mets-la dans comptes_m365_a_lire)" };
     const comptes = [];
     for (const a of adresses) comptes.push(await diagnosticCompteM365(env, tenant.tenant_id, a, domaines, tenant.entra_p1).catch(e => ({ compte: a, erreur: String((e && e.message) || e) })));
-    return { ...base, comptes };
+    return { ...base, comptes, titulaires_office_bureau: await titulairesOfficeBureau(env, hotel.id) };
   } catch (e) {
     return { tenant: tenant.nom, erreur: String((e && e.message) || e) };
   }
+}
+// Comptes de l'hôtel qui ont une licence avec Office de bureau (dernier rapport des licences du portail).
+// Sert aux hôtels où les postes s'activent avec le compte d'un titulaire (ex. AC Le Bourget).
+async function titulairesOfficeBureau(env, hotelId) {
+  try {
+    const r = await sbJson(env, `m365_licences_rapports?hotel_id=eq.${hotelId}&select=genere_le,donnees`);
+    const d = r && r[0] && r[0].donnees;
+    if (!d || !Array.isArray(d.utilisateurs)) return null;
+    const RE = /Business Premium|Business Standard|Apps for (business|enterprise)|Microsoft 365 E[35]|Office 365 E[35]/i;
+    const l = d.utilisateurs.filter(u => u.actif !== false && !u.invite && (u.licences || []).some(n => RE.test(n)))
+      .map(u => ({ nom: u.nom, adresse: u.upn, licence: (u.licences || []).find(n => RE.test(n)) }));
+    return { selon_le_rapport_du: dateFr(r[0].genere_le), comptes: l };
+  } catch (_) { return null; }
 }
 function microsoft365Public(m) {
   if (!m || typeof m !== "object") return m;

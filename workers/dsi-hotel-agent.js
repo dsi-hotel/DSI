@@ -938,7 +938,7 @@ async function diagnosticCompteM365(env, tenantId, upn, domaines, entraP1) {
   if (out.actif === false) s.push("Le compte est DÉSACTIVÉ.");
   if (Array.isArray(out.licences) && !out.licences.length) s.push("Le compte n'a AUCUNE licence Microsoft 365 : Office (Word, Excel…) affichera « Produit sans licence ».");
   else if (Array.isArray(out.licences) && out.office_de_bureau === false) s.push("Les licences du compte (" + out.licences.join(", ") + ") ne donnent PAS Office de bureau : Word / Excel ne s'activent pas avec ce compte.");
-  else if (out.office_de_bureau === true) s.push("Le compte a bien une licence avec Office de bureau (" + out.licences.join(", ") + ") : si Office affiche « sans licence », l'utilisateur est sans doute connecté avec un autre compte, ou l'activation est à refaire (Fichier > Compte).");
+  else if (out.office_de_bureau === true) s.push("Le compte a bien une licence avec Office de bureau (" + out.licences.join(", ") + ")  : si Office affiche « Connectez-vous », « Produit sans licence » ou « This account doesn't have a Microsoft 365 license », c'est le bug d'Office : l'utilisateur doit simplement s'identifier (bouton « Se connecter »), il ne manque PAS de licence.");
   if (/^EXPIRÉ/.test(out.expiration_mot_de_passe || "")) s.push("Le mot de passe a expiré.");
   const chg = Array.isArray(out.journal_audit_30_jours) ? out.journal_audit_30_jours.filter(a => /password|mot de passe/i.test(a.action || "")) : [];
   if (chg.length) s.push("Mot de passe changé/réinitialisé : " + chg.map(a => a.le + " (" + a.action + (a.par ? ", par " + a.par : "") + ")").join(" ; ") + ".");

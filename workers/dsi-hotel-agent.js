@@ -1542,6 +1542,19 @@ const SIGNATURE_HTML =
   '<tr><td style="font-size:13px;"><a href="mailto:support@dsihotel.com" style="color:#1155CC;text-decoration:none;">support@dsihotel.com</a><span style="color:#999999;"> &nbsp;·&nbsp; </span><a href="https://www.dsihotel.com" style="color:#1155CC;text-decoration:none;">www.dsihotel.com</a></td></tr>' +
   '</table>';
 function texteVersHtml(s) { return echapper(s).replace(/\n/g, "<br>"); }
+// Images d'aide qu'une procédure peut insérer dans la réponse au client : marqueur [[image:clé]] (liste fermée, hébergée sur le portail).
+const IMAGES_REPONSE = {
+  "ac-bourget-connexion-office": { url: PORTAIL_URL + "/img/oscar/ac-bourget-connexion-office.jpg", legende: "En haut à droite d'Excel (cadre rouge) : cliquez sur le nom du compte pour vous connecter avec un compte qui a la licence Microsoft 365 Business." },
+};
+const RE_MARQUEUR_IMAGE = /\[\[image:([a-z0-9-]+)\]\]/g;
+function imagesEnHtml(html) {
+  return html.replace(RE_MARQUEUR_IMAGE, (m, cle) => {
+    const im = IMAGES_REPONSE[cle];
+    if (!im) return "";
+    return '<div style="margin:10px 0;"><img src="' + im.url + '" alt="' + echapper(im.legende) + '" style="max-width:100%;width:560px;border:1px solid #E2E2E8;border-radius:6px;"><div style="font-size:12px;color:#777;">' + echapper(im.legende) + "</div></div>";
+  });
+}
+function imagesEnTexte(txt) { return txt.replace(RE_MARQUEUR_IMAGE, (m, cle) => IMAGES_REPONSE[cle] ? "(voir l'image ci-dessous)" : ""); }
 function historiqueHtml(items) {
   const l = items.filter(m => m && m.body);
   if (!l.length) return "";
@@ -1688,8 +1701,8 @@ async function repondreAuClient(env, t, hotel, msgs, corps, piecesJointes) {
   const body = corps.replace(/\s+$/, "") + "\n\n" + MENTION_AGENT + "\n\nCordialement,";
   const ins = await sbJson(env, "ticket_messages", {
     method: "POST", headers: { Prefer: "return=representation" },
-    body: JSON.stringify({ ticket_id: t.id, sender_role: "admin", sender_name: "Support DSI Hotel", body,
-      body_html: '<div style="font-size:13px;color:#333;line-height:1.6;">' + texteVersHtml(body) + "</div>", destinataires: dest || null }),
+    body: JSON.stringify({ ticket_id: t.id, sender_role: "admin", sender_name: "Support DSI Hotel", body: imagesEnTexte(body),
+      body_html: '<div style="font-size:13px;color:#333;line-height:1.6;">' + imagesEnHtml(texteVersHtml(body)) + "</div>", destinataires: dest || null }),
   });
   const messageId = ins && ins[0] && ins[0].id;
   let emailOk = false, emailErreur = null;
@@ -1701,7 +1714,7 @@ async function repondreAuClient(env, t, hotel, msgs, corps, piecesJointes) {
       await envoyerEmail(env, {
         to: dest,
         subject: `[${t.reference || "DSI"}] Re: ${t.subject || t.category || "Votre demande"}`,
-        html: '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#333333;line-height:1.6;">' + texteVersHtml(texteEmail) + SIGNATURE_HTML + historiqueHtml(historique) + "</div>",
+        html: '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#333333;line-height:1.6;">' + imagesEnHtml(texteVersHtml(texteEmail)) + SIGNATURE_HTML + historiqueHtml(historique) + "</div>",
         fromName: t.contact_name || "Support DSI Hotel",
         piecesJointes,
       });

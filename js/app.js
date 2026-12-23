@@ -3888,10 +3888,15 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
     const plain = String(agTexte || "").trim();
     if (!plain) return;
     const escE = (x) => String(x || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-    const html = plain.split(/\n{2,}/).map(par => "<p>" + escE(par).replace(/\n/g, "<br>") + "</p>").join("");
+    // Images d'aide insérées par Oscar : marqueur [[image:clé]] (même liste que le Worker agent)
+    const IMAGES_OSCAR = { "ac-bourget-connexion-office": { url: "https://portail.dsihotel.com/img/oscar/ac-bourget-connexion-office.jpg", legende: "En haut à droite d'Excel (cadre rouge) : cliquez sur le nom du compte pour vous connecter avec un compte qui a la licence Microsoft 365 Business." } };
+    const RE_IMG = /\[\[image:([a-z0-9-]+)\]\]/g;
+    const html = plain.split(/\n{2,}/).map(par => "<p>" + escE(par).replace(/\n/g, "<br>") + "</p>").join("")
+      .replace(RE_IMG, (m, k) => IMAGES_OSCAR[k] ? '<img src="' + IMAGES_OSCAR[k].url + '" alt="' + escE(IMAGES_OSCAR[k].legende) + '" style="max-width:100%;width:560px;">' : "");
+    const texte = plain.replace(RE_IMG, (m, k) => IMAGES_OSCAR[k] ? "(voir l'image ci-dessous)" : "");
     setReplyHtmlOverride(null);
     setReplyHtml(prev => (prev && prev.trim()) ? (prev + "<br>" + html) : html);
-    setReplyText(prev => { const q = (prev || "").trim(); return q ? (q + "\n\n" + plain) : plain; });
+    setReplyText(prev => { const q = (prev || "").trim(); return q ? (q + "\n\n" + texte) : texte; });
     retourAgent("utilisee");
     fermerAgent();
   };

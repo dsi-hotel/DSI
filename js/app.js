@@ -4620,6 +4620,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   const [soErr, setSoErr] = useState("");
   const [soMsg, setSoMsg] = useState("");
   const [soTab, setSoTab] = useState("hotels");
+  const [soSolution, setSoSolution] = useState(null); // Antivirus : solution choisie (sophos, crowdstrike…) pour lister ses hôtels
   const [soVoirResolues, setSoVoirResolues] = useState(false);
   const [soHotelFiltre, setSoHotelFiltre] = useState("");
   const [soOpenHotel, setSoOpenHotel] = useState(null);
@@ -9122,7 +9123,7 @@ const nav = isAdmin
     soOpenHotel, soPostes, soPrendreEnCharge, soScanner, soSecOuvertes, soSuggererNinja, soSuggest,
     soSupprimerCompte, soSupprimerSophos, soSynchroniser, soTab, soTamper, soTamperMdp, soTpBasculer,
     soTpBusy, soTpMsg, soTpSel, soViderTelechargements, soVoirIgnores, soVoirResolues,
-    soProtModal, setSoProtModal, soEnregistrerProtection, soDetectAV, soDetecterAntivirus
+    soProtModal, setSoProtModal, soEnregistrerProtection, soDetectAV, soDetecterAntivirus, soSolution, setSoSolution
   });
 
   if (page === "m365" && isAdmin) content = Page_m365({

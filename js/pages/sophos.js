@@ -12,7 +12,7 @@ function Page_sophos(ctx) {
     soPrendreEnCharge, soScanner, soSecOuvertes, soSuggererNinja, soSuggest, soSupprimerCompte,
     soSupprimerSophos, soSynchroniser, soTab, soTamper, soTamperMdp, soTpBasculer, soTpBusy, soTpMsg,
     soTpSel, soViderTelechargements, soVoirIgnores, soVoirResolues,
-    soProtModal, setSoProtModal, soEnregistrerProtection, soDetectAV, soDetecterAntivirus
+    soProtModal, setSoProtModal, soEnregistrerProtection, soDetectAV, soDetecterAntivirus, soSolution, setSoSolution
   } = ctx;
     const SEV = { high: { l: "Haute", c: "#C53030", bg: "#FDECEC" }, medium: { l: "Moyenne", c: "#B7791F", bg: "#FFF6E5" }, low: { l: "Faible", c: "#718096", bg: "#F0F0F4" } };
     const sevMeta = (s) => SEV[s] || { l: s || "—", c: "#718096", bg: "#F0F0F4" };
@@ -235,6 +235,38 @@ function Page_sophos(ctx) {
           jauge("Connectés < 7 jours", pct(connectes, totPostes), connectes + " sur " + totPostes),
           jauge("Établissements OK", pct(hotelsOk, suivis.length), hotelsOk + " sur " + suivis.length),
           jauge("Alertes traitées", al30.length ? pct(res30, al30.length) : 100, res30 + " sur " + al30.length + " (30 jours)")),
+        // Solutions de protection : un bouton par antivirus / SOC → liste des hôtels équipés
+        (() => {
+          const SOLS = [["sophos", AV.sophos, "av"], ["crowdstrike", AV.crowdstrike, "av"], ["sentinelone", AV.sentinelone, "av"], ["stoik", SOC.stoik, "soc"], ["watchguard", AV.watchguard, "av"]];
+          const equipes = (cle, genre) => hotels.filter(h => { const pr = protectionDe(h, compteDe(h.id)); return genre === "soc" ? pr.soc === cle : (pr.actuel === cle || pr.futur === cle); })
+            .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+          const choix = SOLS.find(x => x[0] === soSolution);
+          const liste = choix ? equipes(choix[0], choix[2]) : [];
+          return e('div', { style: carteTdb },
+            titre("Solutions de protection", "clic = hôtels équipés"),
+            e('div', { style: { display: "grid", gridTemplateColumns: "repeat(" + (isMobile ? 2 : 5) + ", minmax(0, 1fr))", gap: 12 } },
+              SOLS.map(([cle, m, genre]) => {
+                const n = equipes(cle, genre).length, on = soSolution === cle;
+                return e('button', { key: cle, type: "button", "aria-pressed": on, onClick: () => setSoSolution(on ? null : cle),
+                    style: { display: "flex", flexDirection: "column", alignItems: "center", gap: 8, padding: "16px 10px", borderRadius: 14, cursor: "pointer", fontFamily: "inherit",
+                      background: on ? "#1a1a3e" : "#F7F8FC", border: "2px solid " + (on ? G : "#E6E8F2"), color: on ? "white" : "#1a1a3e", minWidth: 0 } },
+                  e('span', { style: { height: 40, display: "flex", alignItems: "center", justifyContent: "center", background: "white", borderRadius: 10, padding: "4px 10px", minWidth: 60 } },
+                    m.img ? e('img', { src: m.img, alt: "", style: { height: 28, maxWidth: 110, objectFit: "contain" } }) : e('b', { style: { fontSize: 13, color: "#1a1a3e" } }, m.l)),
+                  e('span', { style: { fontSize: 13.5, fontWeight: 700 } }, m.l),
+                  e('span', { style: { fontSize: 12.5, color: on ? "#E7C977" : "#5A6080", fontWeight: 600 } }, pl(n, "hôtel")));
+              })),
+            choix && e('div', { style: { marginTop: 16, paddingTop: 14, borderTop: "1px solid #EEF0F5" } },
+              e('div', { style: { fontSize: 13.5, fontWeight: 700, color: "#1a1a3e", marginBottom: 10 } }, choix[1].l + " · " + pl(liste.length, "hôtel")),
+              liste.length === 0 ? e('div', { style: { fontSize: 13, color: "#5A6080" } }, "Aucun hôtel renseigné avec cette solution (bouton 🛡 d'un hôtel pour l'indiquer).") :
+              e('div', { style: { display: "flex", flexWrap: "wrap", gap: 8 } },
+                liste.map(h => {
+                  const pr = protectionDe(h, compteDe(h.id));
+                  const bascule = choix[2] === "av" && pr.futur === choix[0] ? " · à partir du " + dateCourte(pr.bascule) : "";
+                  const suivi = compteDe(h.id) && compteDe(h.id).actif;
+                  return e('button', { key: h.id, type: "button", onClick: suivi ? () => ouvrirHotel(h.id) : undefined, disabled: !suivi, title: suivi ? "Ouvrir le détail de " + h.name : "Pas de compte Sophos suivi dans le portail",
+                    style: { minHeight: 36, padding: "0 12px", borderRadius: 18, border: "1px solid #DDE0EA", background: "white", fontSize: 13, fontWeight: 600, color: "#1a1a3e", cursor: suivi ? "pointer" : "default", fontFamily: "inherit" } }, h.name + bascule);
+                }))));
+        })(),
         // Alertes par jour + santé du parc
         e('div', { style: grille(3) },
           e('div', { style: Object.assign({}, carteTdb, { gridColumn: isMobile ? "1 / -1" : "span 2" }) },

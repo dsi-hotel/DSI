@@ -154,61 +154,156 @@ function Page_sophos(ctx) {
       React.createElement('span', { style: { width: 10, height: 10, borderRadius: 2, background: coul } }), lib + " " + n);
     const TUILE = { 0: ["#FDECEC", "#F5B5B5", "#9B2C2C"], 1: ["#FDECEC", "#F5B5B5", "#9B2C2C"], 2: ["#FFF6E5", "#F5D9A8", "#8A4B08"], 3: ["#E9F6EE", "#B7E0C6", "#276749"], 4: ["#F4F5F9", "#E2E4EE", "#5A6172"] };
 
+    // ===== TABLEAU DE BORD (déc. 2026) : cartes chiffres, jauges, alertes par jour, santé du parc, alertes par type, établissements =====
+    const tableauDeBord = () => {
+      const e = React.createElement;
+      const ombre = "0 6px 20px rgba(26,26,62,.06)";
+      const carteTdb = { background: "white", borderRadius: 16, padding: isMobile ? 16 : 22, boxShadow: ombre, border: "1px solid #ECEEF5", minWidth: 0, boxSizing: "border-box" };
+      const titre = (t, droite) => e('div', { style: { display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 10, flexWrap: "wrap", marginBottom: 14 } },
+        e('div', { style: { fontSize: 16, fontWeight: 700, color: "#1a1a3e" } }, t), droite ? e('span', { style: { fontSize: 12.5, color: "#5A6080" } }, droite) : null);
+      const pct = (a, b) => b > 0 ? Math.round(a / b * 100) : 0;
+      const ICO = {
+        poste: "M4 5h16v11H4zM8 20h8M12 16v4", risque: "M12 3l9 16H3zM12 10v4M12 17h.01",
+        cloche: "M6 9a6 6 0 0112 0c0 6 3 7 3 7H3s3-1 3-7M10 20a2 2 0 004 0", horloge: "M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l3 2"
+      };
+      const icone = (d, coul) => e('svg', { "aria-hidden": "true", width: 24, height: 24, viewBox: "0 0 24 24", fill: "none", stroke: coul, strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" }, e('path', { d }));
+      const carteChiffre = (ic, fond, coul, val, lib, sous, onClick) => e(onClick ? 'button' : 'div', { type: onClick ? "button" : undefined, onClick, title: onClick ? "Voir le détail" : undefined,
+          style: Object.assign({}, carteTdb, { display: "flex", alignItems: "center", gap: 14, textAlign: "left", fontFamily: "inherit", cursor: onClick ? "pointer" : "default", padding: isMobile ? 14 : 20 }) },
+        isMobile ? null : e('span', { style: { width: 52, height: 52, borderRadius: "50%", background: fond, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 } }, icone(ic, coul)),
+        e('div', { style: { minWidth: 0 } },
+          e('div', { style: { fontSize: isMobile ? 24 : 28, fontWeight: 800, lineHeight: 1, color: val > 0 && coul !== "#1a1a3e" ? coul : "#1a1a3e" } }, String(val)),
+          e('div', { style: { fontSize: 13, color: "#1a1a3e", fontWeight: 600, marginTop: 6 } }, lib),
+          sous ? e('div', { style: { fontSize: 11.5, color: "#5A6080", marginTop: 2 } }, sous) : null));
+      const C = 2 * Math.PI * 54;
+      const jauge = (lib, p, sous, fonce) => e('div', { style: Object.assign({}, carteTdb, { display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center", gap: 8,
+          background: fonce ? "#1a1a3e" : "white", border: fonce ? "1px solid #1a1a3e" : carteTdb.border, boxShadow: fonce ? "0 10px 28px rgba(26,26,62,.18)" : ombre }) },
+        e('svg', { role: "img", "aria-label": lib + " : " + p + " %", width: isMobile ? 104 : 128, height: isMobile ? 104 : 128, viewBox: "0 0 132 132" },
+          e('circle', { cx: 66, cy: 66, r: 54, fill: "none", stroke: fonce ? "rgba(255,255,255,.15)" : "#EEF0FA", strokeWidth: 12 }),
+          e('circle', { cx: 66, cy: 66, r: 54, fill: "none", stroke: fonce ? G : (p >= 90 ? "#2F9E6B" : p >= 70 ? "#1a1a3e" : "#DD6B20"), strokeWidth: 12, strokeLinecap: p > 0 ? "round" : "butt", strokeDasharray: (C * p / 100).toFixed(1) + " " + C.toFixed(1), transform: "rotate(-90 66 66)" }),
+          e('text', { x: 66, y: 75, textAnchor: "middle", fontSize: 26, fontWeight: 800, fill: fonce ? "white" : "#1a1a3e", fontFamily: "inherit" }, p + " %")),
+        e('div', { style: { fontSize: 15, fontWeight: 700, color: fonce ? "white" : "#1a1a3e" } }, lib),
+        e('div', { style: { fontSize: 12.5, color: fonce ? "#C9C9DC" : "#5A6080" } }, sous));
+
+      // Chiffres
+      const risque = ko + suspects;
+      const connectes = Math.max(0, totPostes - muets);
+      const hotelsOk = suivis.filter(x => x.et.rank === 3).length;
+      const depuis = Date.now() - 30 * 86400000;
+      const al30 = alertesSecu.filter(a => a.raised_at && new Date(a.raised_at).getTime() >= depuis);
+      const res30 = al30.filter(a => a.statut !== "ouverte").length;
+      // Alertes par jour (30 jours, heure de Paris)
+      const cleJour = (d) => d.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris", day: "2-digit", month: "2-digit" });
+      const jours = [];
+      for (let i = 29; i >= 0; i--) jours.push(cleJour(new Date(Date.now() - i * 86400000)));
+      const parJour = {}; al30.forEach(a => { const k = cleJour(new Date(a.raised_at)); parJour[k] = (parJour[k] || 0) + 1; });
+      const maxJour = Math.max(1, ...jours.map(j => parJour[j] || 0));
+      const hautesParJour = {}; al30.filter(a => a.severity === "high").forEach(a => { const k = cleJour(new Date(a.raised_at)); hautesParJour[k] = (hautesParJour[k] || 0) + 1; });
+      // Alertes par type (30 jours)
+      const CAT = { malware: "Malware", connectivity: "Connexion", protection: "Protection", deviceAndPlatformHealth: "Santé du poste", updating: "Mise à jour", policy: "Stratégie", pua: "Application indésirable", runtimeDetections: "Comportement suspect", security: "Sécurité" };
+      const cats = {}; al30.forEach(a => { const k = CAT[a.category] || (a.category ? a.category : "Autre"); cats[k] = (cats[k] || 0) + 1; });
+      const catsTri = Object.entries(cats).sort((a, b) => b[1] - a[1]).slice(0, 6);
+      const maxCat = Math.max(1, ...catsTri.map(x => x[1]));
+      // Anneau santé du parc
+      const R = 70, CR = 2 * Math.PI * R;
+      const parts = [[sains, "#2F9E6B", "Sains"], [suspects, "#DD6B20", "Suspects"], [ko, "#C53030", "Mauvais"], [muets, "#E0B44C", "Muets"]];
+      let decal = 0;
+      const arcs = parts.filter(p => p[0] > 0).map(([n, coul, lib]) => {
+        const l = CR * n / Math.max(1, totPostes);
+        const arc = e('circle', { key: lib, cx: 85, cy: 85, r: R, fill: "none", stroke: coul, strokeWidth: 20, strokeDasharray: l.toFixed(1) + " " + CR.toFixed(1), strokeDashoffset: (-decal).toFixed(1), transform: "rotate(-90 85 85)" });
+        decal += l; return arc;
+      });
+      const grille = (n) => ({ display: "grid", gridTemplateColumns: "repeat(" + (isMobile ? Math.min(n, 2) : n) + ", minmax(0, 1fr))", gap: isMobile ? 12 : 18 });
+
+      return e('div', { style: { display: "flex", flexDirection: "column", gap: isMobile ? 14 : 20, marginBottom: 24 } },
+        // En-tête
+        e('div', { style: { display: "flex", alignItems: "flex-end", gap: 12, flexWrap: "wrap" } },
+          e('div', { style: { flex: "1 1 360px", minWidth: 0 } },
+            e('div', { style: { fontSize: 11.5, fontWeight: 700, letterSpacing: ".08em", color: G2, textTransform: "uppercase" } }, "Antivirus · " + suivis.length + " établissements suivis sur " + hotels.length),
+            e('div', { style: { fontSize: isMobile ? 21 : 26, fontWeight: 800, color: "#1a1a3e", marginTop: 4 } }, titreCockpit)),
+          e('button', { onClick: soDetecterAntivirus, disabled: !!(soDetectAV && soDetectAV.busy), title: "Lit dans NinjaOne l'antivirus actif de tous les PC Windows et en fait la synthèse par hôtel", style: { minHeight: 40, padding: "0 14px", background: "white", border: "1px solid #DDE0EA", color: "#1a1a3e", borderRadius: 10, fontSize: 12.5, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" } },
+            soDetectAV && soDetectAV.busy ? "Lecture NinjaOne…" : "🔎 Détecter les antivirus (NinjaOne)"),
+          e('button', { onClick: () => loadSophos(), disabled: soLoading, style: { minHeight: 40, padding: "0 18px", background: "#1a1a3e", border: 0, color: "white", borderRadius: 10, fontSize: 12.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" } }, soLoading ? "Actualisation…" : "Actualiser")),
+        // Cartes chiffres
+        e('div', { style: grille(4) },
+          carteChiffre(ICO.poste, "#EEF0FA", "#1a1a3e", totPostes, "Postes protégés", suivis.length + " établissements"),
+          carteChiffre(ICO.risque, "#FDECEC", "#C53030", risque, "Postes à risque", ko + " mauvais · " + suspects + " suspects"),
+          carteChiffre(ICO.cloche, "#FDF3E3", "#B45309", ouvertes, "Alertes ouvertes", hautes + " haute" + (hautes > 1 ? "s" : ""), () => { setSoHotelFiltre(""); setSoTab("alertes"); }),
+          carteChiffre(ICO.horloge, "#F1EEE3", "#8A6D1F", muets, "Postes muets", "sans nouvelles depuis + 7 jours")),
+        // Jauges
+        e('div', { style: grille(4) },
+          jauge("Postes sains", pct(sains, totPostes), sains + " sur " + totPostes, true),
+          jauge("Connectés < 7 jours", pct(connectes, totPostes), connectes + " sur " + totPostes),
+          jauge("Établissements OK", pct(hotelsOk, suivis.length), hotelsOk + " sur " + suivis.length),
+          jauge("Alertes traitées", al30.length ? pct(res30, al30.length) : 100, res30 + " sur " + al30.length + " (30 jours)")),
+        // Alertes par jour + santé du parc
+        e('div', { style: grille(3) },
+          e('div', { style: Object.assign({}, carteTdb, { gridColumn: isMobile ? "1 / -1" : "span 2" }) },
+            titre("Alertes par jour", al30.length + " alerte" + (al30.length > 1 ? "s" : "") + " sur 30 jours · " + (parJour[jours[29]] || 0) + " aujourd'hui"),
+            e('div', { role: "img", "aria-label": "Alertes par jour sur 30 jours", style: { height: 170, display: "flex", alignItems: "flex-end", gap: isMobile ? 2 : 6, borderBottom: "1px solid #E2E4EE", paddingBottom: 2 } },
+              jours.map(j => { const n = parJour[j] || 0; return e('div', { key: j, title: j + " : " + n + " alerte" + (n > 1 ? "s" : ""),
+                style: { flex: "1 1 0", height: n ? Math.max(18, Math.round(n / maxJour * 160)) : 8, background: n ? (hautesParJour[j] ? "#C53030" : G) : "#E6E8F2", borderRadius: "6px 6px 2px 2px" } }); })),
+            e('div', { style: { display: "flex", justifyContent: "space-between", fontSize: 12, color: "#5A6080", marginTop: 8 } },
+              [0, 7, 14, 21, 29].map(i => e('span', { key: i }, jours[i]))),
+            e('div', { style: { display: "flex", gap: 16, fontSize: 12, color: "#5A6080", marginTop: 8 } },
+              legende(G, "Alertes", ""), legende("#C53030", "Dont alertes hautes", ""))),
+          e('div', { style: Object.assign({}, carteTdb, { gridColumn: isMobile ? "1 / -1" : undefined }) },
+            titre("Santé du parc"),
+            e('div', { style: { display: "flex", justifyContent: "center" } },
+              e('svg', { role: "img", "aria-label": parts.map(p => p[2] + " " + p[0]).join(", "), width: 170, height: 170, viewBox: "0 0 170 170" },
+                e('circle', { cx: 85, cy: 85, r: R, fill: "none", stroke: "#EEF0FA", strokeWidth: 20 }), arcs,
+                e('text', { x: 85, y: 90, textAnchor: "middle", fontSize: 30, fontWeight: 800, fill: "#1a1a3e", fontFamily: "inherit" }, pct(sains, totPostes) + " %"),
+                e('text', { x: 85, y: 111, textAnchor: "middle", fontSize: 12, fill: "#5A6080", fontFamily: "inherit" }, "postes sains"))),
+            e('div', { style: { display: "flex", flexWrap: "wrap", gap: "8px 14px", justifyContent: "center", fontSize: 12.5, color: "#1a1a3e", marginTop: 12 } },
+              parts.map(([n, coul, lib]) => legende(coul, lib, n))))),
+        // Alertes par type + à traiter maintenant
+        e('div', { style: grille(3) },
+          e('div', { style: Object.assign({}, carteTdb, { gridColumn: isMobile ? "1 / -1" : undefined }) },
+            titre("Alertes par type", "30 jours"),
+            catsTri.length === 0 ? e('div', { style: { fontSize: 13, color: "#276749", padding: "12px 0" } }, "✅ Aucune alerte sur 30 jours.") :
+            e('div', { style: { display: "flex", flexDirection: "column", gap: 14 } },
+              catsTri.map(([lib, n], i) => e('div', { key: lib },
+                e('div', { style: { display: "flex", justifyContent: "space-between", fontSize: 13.5, color: "#1a1a3e", marginBottom: 6 } }, e('span', null, lib), e('b', null, n)),
+                e('div', { style: { height: 10, background: "#EEF0FA", borderRadius: 5 } },
+                  e('div', { style: { height: 10, width: Math.round(n / maxCat * 100) + "%", background: i === 0 ? "#C53030" : i === 1 ? "#1a1a3e" : G, borderRadius: 5 } })))))),
+          e('div', { style: { gridColumn: isMobile ? "1 / -1" : "span 2", background: "#1a1a3e", borderRadius: 16, padding: isMobile ? 16 : 22, minWidth: 0, boxSizing: "border-box" } },
+            e('div', { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 6 } },
+              e('div', { style: { fontSize: 16, fontWeight: 700, color: "#E7C977" } }, "À traiter maintenant"),
+              e('span', { style: { fontSize: 12.5, color: "#C9C9DC" } }, pl(actions.length, "action"))),
+            actions.length === 0
+              ? e('div', { style: { padding: "18px 0", fontSize: 13.5, color: "#9AE6B4" } }, "✅ Rien à traiter pour le moment.")
+              : e('div', { style: { maxHeight: 360, overflowY: "auto" } },
+                  actions.map((a, i) => e('div', { key: i, style: { display: "flex", gap: 12, alignItems: "center", padding: "11px 0", borderTop: i ? "1px solid rgba(255,255,255,.12)" : "none" } },
+                    e('span', { style: { width: 10, height: 10, borderRadius: 5, background: COUL[a.p], flexShrink: 0 } }),
+                    e('div', { style: { flex: 1, minWidth: 0 } },
+                      e('div', { style: { fontSize: 13.5, fontWeight: 600, color: "white" } }, a.t),
+                      e('div', { style: { fontSize: 12, color: "#B8BCD6", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, a.d)),
+                    e('button', { type: "button", onClick: a.fn, style: { height: 34, padding: "0 14px", borderRadius: 8, border: 0, background: G, fontSize: 12.5, fontWeight: 700, color: "#14142E", cursor: "pointer", fontFamily: "inherit", flexShrink: 0 } }, a.b)))))),
+        // Établissements
+        e('div', { style: carteTdb },
+          titre("Établissements", "classés par état · clic = détail de l'hôtel"),
+          e('div', { style: { overflowX: "auto" } },
+            e('table', { style: { width: "100%", borderCollapse: "collapse", fontSize: 13.5, minWidth: 640 } },
+              e('thead', null, e('tr', { style: { textAlign: "left", color: "#5A6080", fontSize: 11.5, letterSpacing: ".05em" } },
+                ["ÉTABLISSEMENT", "PROTECTION", "POSTES", "SANTÉ", "À RISQUE", "ALERTES", "ÉTAT"].map((t, i) => e('th', { key: t, style: { padding: "8px 10px", fontWeight: 600, width: i === 3 ? "26%" : undefined } }, t)))),
+              e('tbody', null, suivis.map(({ h, c, et }) => {
+                const pr = protectionDe(h, c);
+                const np = c.nb_postes || 0, rq = (c.nb_postes_ko || 0) + (c.nb_postes_suspects || 0);
+                const ok = Math.max(0, np - rq - (c.nb_postes_muets || 0)), ps = pct(ok, np), al = nbAlertesH(c);
+                return e('tr', { key: h.id, onClick: () => ouvrirHotel(h.id), style: { borderTop: "1px solid #EEF0F5", cursor: "pointer" } },
+                  e('td', { style: { padding: "11px 10px", fontWeight: 600, color: "#1a1a3e" } }, h.name),
+                  e('td', { style: { padding: "11px 10px" } }, e('span', { style: { display: "inline-flex", gap: 6, alignItems: "center" } }, logosProtection(pr))),
+                  e('td', { style: { padding: "11px 10px" } }, np),
+                  e('td', { style: { padding: "11px 10px" } }, e('div', { style: { display: "flex", alignItems: "center", gap: 10 } },
+                    e('div', { style: { flex: 1, height: 8, background: "#EEF0FA", borderRadius: 4 } }, e('div', { style: { height: 8, width: ps + "%", background: ps >= 95 ? "#2F9E6B" : ps >= 80 ? "#E0A526" : "#DD6B20", borderRadius: 4 } })),
+                    e('span', { style: { fontSize: 12.5, width: 38 } }, ps + "%"))),
+                  e('td', { style: { padding: "11px 10px", fontWeight: 700, color: rq ? "#C53030" : "#2F855A" } }, rq),
+                  e('td', { style: { padding: "11px 10px", fontWeight: al ? 700 : 400, color: al ? "#B45309" : "#5A6080" } }, al),
+                  e('td', { style: { padding: "11px 10px" } }, e('span', { style: { fontSize: 11.5, fontWeight: 700, color: (TUILE[et.rank] || TUILE[4])[2], background: (TUILE[et.rank] || TUILE[4])[0], borderRadius: 6, padding: "3px 8px", whiteSpace: "nowrap" } }, et.l)));
+              })))))
+      );
+    };
     content = React.createElement('div', null,
-      // En-tête : résumé + actions
-      React.createElement('div', { style: { display: "flex", alignItems: "flex-end", gap: 12, flexWrap: "wrap", marginBottom: 16 } },
-        React.createElement('div', { style: { flex: "1 1 360px", minWidth: 0 } },
-          React.createElement('div', { style: { fontSize: 11.5, fontWeight: 700, letterSpacing: ".08em", color: G2, textTransform: "uppercase" } }, "Antivirus · " + suivis.length + " établissements suivis sur " + hotels.length),
-          React.createElement('div', { style: { fontSize: isMobile ? 21 : 26, fontWeight: 800, color: "#1a1a3e", marginTop: 4 } }, titreCockpit)),
-        React.createElement('button', { onClick: soDetecterAntivirus, disabled: !!(soDetectAV && soDetectAV.busy), title: "Lit dans NinjaOne l'antivirus actif de tous les PC Windows et en fait la synthèse par hôtel", style: { padding: "9px 14px", background: "white", border: "1px solid #DDE0EA", color: "#1a1a3e", borderRadius: 8, fontSize: 12.5, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" } },
-          soDetectAV && soDetectAV.busy ? "Lecture NinjaOne…" : "🔎 Détecter les antivirus (NinjaOne)"),
-        React.createElement('button', { onClick: () => loadSophos(), disabled: soLoading, style: { padding: "9px 16px", background: G, border: "1px solid " + G, color: "#14142E", borderRadius: 8, fontSize: 12.5, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" } }, soLoading ? "Actualisation…" : "🔄 Actualiser")),
-      // Chiffres clés
-      React.createElement('div', { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 12, marginBottom: 12 } },
-        kpi("Alertes hautes", hautes, hautes > 0 ? "#FF8A80" : "#68D391", ouvertes + " alerte" + (ouvertes > 1 ? "s" : "") + " ouverte" + (ouvertes > 1 ? "s" : ""), true, () => { setSoHotelFiltre(""); setSoTab("alertes"); }),
-        kpi("Mauvaise santé", ko, ko > 0 ? "#C53030" : "#2F855A", "postes"),
-        kpi("Postes muets (+7 j)", muets, muets > 0 ? "#B45309" : "#2F855A", "plus de nouvelles"),
-        kpi("Licences à traiter", nbLic, nbLic > 0 ? "#B45309" : "#2F855A", nbLic > 0 ? "à renouveler" : "rien à signaler", false, () => { setSoHotelFiltre(""); setSoTab("licences"); }),
-        kpi("Comptes en erreur", nbErreurs, nbErreurs > 0 ? "#C53030" : "#2F855A", nbErreurs > 0 ? "à reconfigurer" : "tous joignables")),
-      // État des postes
-      totPostes > 0 && React.createElement('div', { style: Object.assign({ padding: "14px 16px", marginBottom: 16 }, carte) },
-        React.createElement('div', { style: { display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", fontSize: 13, marginBottom: 9 } },
-          React.createElement('b', { style: { color: "#1a1a3e" } }, "État des postes — tous établissements"),
-          React.createElement('span', { style: { display: "flex", gap: 14, flexWrap: "wrap", fontSize: 12, color: "#5A6172" } },
-            React.createElement('span', null, totPostes + " postes"),
-            legende("#38A169", "Sains", sains), legende("#C53030", "Mauvais", ko), legende("#DD6B20", "Suspects", suspects), legende("#F6C66B", "Muets", muets))),
-        React.createElement('div', { style: { display: "flex", height: 14, borderRadius: 7, overflow: "hidden", background: "#EEF0F5" } },
-          segment(sains, "#38A169", "Sains"), segment(ko, "#C53030", "Mauvais"), segment(suspects, "#DD6B20", "Suspects"), segment(muets, "#F6C66B", "Muets"))),
-      // À traiter maintenant + santé par établissement
-      React.createElement('div', { style: { display: "flex", gap: 18, flexWrap: "wrap", alignItems: "flex-start", marginBottom: 22 } },
-        React.createElement('div', { style: Object.assign({ flex: "1 1 400px", minWidth: 0, padding: "16px 18px" }, carte) },
-          React.createElement('div', { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 6 } },
-            React.createElement('div', { style: { fontSize: 15, fontWeight: 700, color: "#1a1a3e" } }, "À traiter maintenant"),
-            React.createElement('span', { style: { fontSize: 12, color: "#5A6172" } }, pl(actions.length, "action"))),
-          actions.length === 0
-            ? React.createElement('div', { style: { padding: "18px 0", fontSize: 13, color: "#276749" } }, "✅ Rien à traiter pour le moment.")
-            : React.createElement('div', { style: { maxHeight: 470, overflowY: "auto", margin: "0 -4px", padding: "0 4px" } },
-                actions.map((a, i) => React.createElement('div', { key: i, style: { display: "flex", gap: 12, alignItems: "center", padding: "11px 0", borderTop: "1px solid #EEF0F5" } },
-                  React.createElement('span', { style: { width: 10, height: 10, borderRadius: 5, background: COUL[a.p], flexShrink: 0 } }),
-                  React.createElement('div', { style: { flex: 1, minWidth: 0 } },
-                    React.createElement('div', { style: { fontSize: 13.5, fontWeight: 600, color: "#1a1a3e" } }, a.t),
-                    React.createElement('div', { style: { fontSize: 12, color: "#5A6172", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, a.d)),
-                  React.createElement('button', { type: "button", onClick: a.fn, style: { height: 32, padding: "0 13px", borderRadius: 8, border: "1px solid #DDE0EA", background: "white", fontSize: 12.5, fontWeight: 600, color: "#1a1a3e", cursor: "pointer", fontFamily: "inherit", flexShrink: 0 } }, a.b))))),
-        React.createElement('div', { style: { flex: "1 1 460px", minWidth: 0 } },
-          React.createElement('div', { style: { display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 8 } },
-            React.createElement('div', { style: { fontSize: 15, fontWeight: 700, color: "#1a1a3e" } }, "Santé par établissement"),
-            React.createElement('span', { style: { fontSize: 12, color: "#5A6172" } }, "clic = détail de l'hôtel")),
-          React.createElement('div', { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: 10 } },
-            suivis.map(({ h, c, et }) => {
-              const pr = protectionDe(h, c);
-              const [bg, bd, tx] = TUILE[et.rank] || TUILE[4];
-              const det = [(c.nb_postes || 0) + " PC", (c.nb_postes_ko || 0) && c.nb_postes_ko + " mauvais", nbAlertesH(c) && pl(nbAlertesH(c), "alerte"), (c.nb_postes_suspects || 0) && c.nb_postes_suspects + " suspect" + (c.nb_postes_suspects > 1 ? "s" : ""), (c.nb_postes_muets || 0) && c.nb_postes_muets + " muet" + (c.nb_postes_muets > 1 ? "s" : "")].filter(Boolean).join(" · ");
-              return React.createElement('button', { key: h.id, type: "button", onClick: () => ouvrirHotel(h.id), title: "Ouvrir le détail de " + h.name,
-                  style: { textAlign: "left", background: bg, border: "1px solid " + bd, borderRadius: 12, padding: "12px 13px", minHeight: 92, cursor: "pointer", fontFamily: "inherit", display: "flex", flexDirection: "column", gap: 4, minWidth: 0 } },
-                React.createElement('b', { style: { fontSize: 13.5, color: "#1a1a3e", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "100%" } }, h.name),
-                React.createElement('span', { style: { fontSize: 11.5, fontWeight: 600, color: tx } }, et.l + (pr.actuel ? " · " + ((AV[pr.actuel] || {}).l || pr.actuel) : "") + (pr.soc ? " · " + ((SOC[pr.soc] || {}).l || pr.soc).replace(" SOC", "") : "")),
-                React.createElement('span', { style: { fontSize: 11.5, color: "#5A6172" } }, det));
-            })))),
+      tableauDeBord(),
       React.createElement('div', { style: { fontSize: 15, fontWeight: 700, color: "#1a1a3e", marginBottom: 4 } }, "Détail par établissement"),
       ongletsBarre([
           ["hotels", "🏨 Établissements"],

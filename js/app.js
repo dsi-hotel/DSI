@@ -2960,7 +2960,8 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   const [provFiltreGroupes, setProvFiltreGroupes] = useState("");
   const [ficheAd, setFicheAd] = useState({});          // { ticketId: { loading, err, data: { concerne, fiche, hotel, reste, memo } } }
   const [adForm, setAdForm] = useState(null);           // saisie AD du ticket ouvert
-  const [rhAtteste, setRhAtteste] = useState({});        // demande reçue par mail : validation RH attestée par le technicien (par ticket)
+  const [rhAtteste, setRhAtteste] = useState({});
+  const [achatLicEnvoye, setAchatLicEnvoye] = useState({}); // demande d'achat de licence envoyée au valideur (par ticket)        // demande reçue par mail : validation RH attestée par le technicien (par ticket)
   const [mailFaire, setMailFaire] = useState(true);
   // Demande du formulaire « Arrivée collaborateur », ou reprise de poste demandée par mail et remplie par Oscar
   const estTicketArrivee = (t) => !!t && (/Arrivée collaborateur/i.test(String(t.subject || "")) || t.form_tpl === "arrivee" || !!(t.donnees_formulaire && t.donnees_formulaire.template === "arrivee")
@@ -3064,6 +3065,33 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   };
 
   // ✅ Oui : compte AD (script NinjaOne sur le DC) puis boîte Microsoft 365, même mot de passe provisoire
+  // Achat d'une licence M365 en plus : mail au valideur de la demande + trace dans le ticket. La création reste en attente.
+  const demanderAchatLicence = async (t, email, lic, adresse) => {
+    if (!email || !lic) return;
+    if (!window.confirm("Envoyer à " + email + " la demande d'achat d'une licence « " + lic.nom + " » pour créer " + adresse + " ?")) return;
+    const qui = (profile && profile.full_name) || (session && session.user && session.user.email) || "Technicien DSI";
+    const ref = t.reference || "DSI";
+    const texte = "Bonjour,\n\n" +
+      "Votre demande de création de la boîte mail " + adresse + " (référence " + ref + ") a bien été validée.\n\n" +
+      "Il n'y a plus de licence Microsoft 365 « " + lic.nom + " » disponible dans votre environnement (" + lic.utilisees + " utilisée" + (lic.utilisees > 1 ? "s" : "") + " sur " + (lic.total != null ? lic.total : lic.utilisees) + ").\n" +
+      "Pour créer cette boîte, une licence supplémentaire doit être achetée.\n\n" +
+      "Merci de procéder à l'achat, ou de nous donner votre accord en répondant à ce mail pour que nous la commandions. " +
+      "Nous créerons la boîte dès que la licence sera disponible.\n\nCordialement,";
+    try {
+      const mail = buildSignedEmail(texte);
+      const res = await fetchEmailApi({ method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ to: email, subject: "[" + ref + "] Achat d'une licence Microsoft 365 nécessaire — " + adresse, text: mail.text, html: mail.html, replyTo: SUPPORT_EMAIL, fromName: qui }) });
+      if (!res.ok) throw new Error("envoi refusé (" + res.status + ")");
+      const esc = (x) => String(x || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      await sb.from("ticket_messages").insert({ ticket_id: t.id, sender_role: "admin", sender_name: qui,
+        body: "🛒 Demande d'achat d'une licence « " + lic.nom + " » envoyée à " + email + " pour créer " + adresse + ". Création en attente de l'achat.",
+        body_html: '<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;background:#FFF6D6;border-left:3px solid #C9A84C;padding:9px 13px;">🛒 <b>Demande d\'achat de licence</b> « ' + esc(lic.nom) + ' » envoyée à <b>' + esc(email) + '</b> pour créer <b>' + esc(adresse) + '</b>.<br>Création en attente de l\'achat.</div>' });
+      setAchatLicEnvoye(prev => ({ ...prev, [t.id]: email }));
+    } catch (e) {
+      alert("La demande d'achat n'a pas pu partir : " + (e.message || e));
+    }
+  };
+
   const validerCreation = async (t, plan) => {
     const { faireAd, faireMail, a, f, info, lic, ouSync } = plan;
     const adresse = faireMail ? String(f.local || "").trim().toLowerCase() + "@" + f.domaine : "";
@@ -3547,7 +3575,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
       const exchange = (d.groupes || []).filter(g => !g.ajoutable);
       const filtre = provFiltreGroupes.trim().toLowerCase();
       const groupesVus = ajoutables.filter(g => !filtre || (g.nom + " " + g.mail).toLowerCase().includes(filtre));
-      manqueMail = !lic ? "choisissez une licence" : lic.dispo < 1 ? "plus de licence disponible" : !f.local || !f.domaine ? "adresse incomplète" : !f.nomAffiche.trim() ? "nom affiché obligatoire" : !verifOk ? "vérifiez que l'adresse est libre" : !String(f.telMfa || "").trim() ? "téléphone MFA obligatoire" : !telFormatMicrosoft(f.telMfa) ? "téléphone MFA au format +33 612345678" : "";
+      manqueMail = !lic ? "choisissez une licence" : lic.dispo < 1 ? (f.acheterLicence ? "licence à acheter : en attente de l'achat (↻ pour relire ensuite)" : "plus de licence disponible (cochez « Acheter une licence en plus »)") : !f.local || !f.domaine ? "adresse incomplète" : !f.nomAffiche.trim() ? "nom affiché obligatoire" : !verifOk ? "vérifiez que l'adresse est libre" : !String(f.telMfa || "").trim() ? "téléphone MFA obligatoire" : !telFormatMicrosoft(f.telMfa) ? "téléphone MFA au format +33 612345678" : "";
       if (d.source === "texte") sectionMail.push(note("Ticket créé avant l'enregistrement structuré du formulaire : informations relues dans le texte, vérifiez-les.", "#5A6B85", "#EEF2F8", "m-src"));
       if (d.avertissementDomaine) sectionMail.push(note("⚠️ " + d.avertissementDomaine, "#8A6D1F", "#FFFBEB", "m-dom"));
       sectionMail.push(
@@ -3574,7 +3602,18 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
         React.createElement('label', { key: "ll", style: lbl }, "Licence *"),
         React.createElement('select', { key: "lic", value: f.skuId, onChange: e => setF("skuId", e.target.value), style: { ...champ, marginBottom: 10, borderColor: f.skuId ? "#D5DCE8" : "#F0B429" } },
           React.createElement('option', { value: "" }, (d.licences || []).length ? "— Choisir la licence —" : "Aucune licence payante dans ce tenant"),
-          (d.licences || []).map(l => React.createElement('option', { key: l.skuId, value: l.skuId, disabled: l.dispo < 1 }, l.nom + " — " + (l.dispo < 1 ? "aucune disponible" : l.dispo + " disponible" + (l.dispo > 1 ? "s" : "")) + " (" + l.utilisees + "/" + l.total + ")"))),
+          (d.licences || []).map(l => React.createElement('option', { key: l.skuId, value: l.skuId, disabled: l.dispo < 1 && !f.acheterLicence }, l.nom + " — " + (l.dispo < 1 ? "aucune disponible" : l.dispo + " disponible" + (l.dispo > 1 ? "s" : "")) + " (" + l.utilisees + "/" + l.total + ")"))),
+        // Achat d'une licence en plus quand il n'en reste plus : demande au valideur une fois la validation reçue, puis attente
+        (d.licences || []).some(l => l.dispo < 1) && React.createElement('label', { key: "achl", style: { display: "flex", alignItems: "center", gap: 7, fontSize: 12.5, color: "#1a1a3e", margin: "-4px 0 8px", cursor: "pointer" } },
+          React.createElement('input', { type: "checkbox", checked: !!f.acheterLicence, onChange: e => setProvForm(prev => ({ ...prev, acheterLicence: e.target.checked, skuId: !e.target.checked && lic && lic.dispo < 1 ? "" : prev.skuId })) }),
+          "🛒 Acheter une licence en plus (plus aucune disponible)"),
+        f.acheterLicence && lic && lic.dispo < 1 && React.createElement('div', { key: "achn", style: { background: "#FFF6D6", border: "1px solid #F0D48A", borderRadius: 7, padding: "9px 11px", marginBottom: 10, fontSize: 12, color: "#5A4A00", display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" } },
+          React.createElement('span', { style: { flex: "1 1 260px" } },
+            !valide ? "Une licence « " + lic.nom + " » sera à acheter. La demande d'achat pourra être envoyée au valideur dès que la création sera validée."
+            : achatLicEnvoye[t.id] ? "✅ Demande d'achat envoyée à " + achatLicEnvoye[t.id] + ". Une fois la licence achetée, cliquez sur ↻ en haut pour relire le tenant, puis créez la boîte."
+            : !(val && val.validateur_email) ? "Validation reçue, mais l'adresse du valideur est inconnue : demandez l'achat de la licence « " + lic.nom + " » à l'hôtel."
+            : "Validation reçue. Envoyez la demande d'achat d'une licence « " + lic.nom + " » au valideur (" + val.validateur_email + "), puis attendez l'achat."),
+          valide && !achatLicEnvoye[t.id] && val && val.validateur_email && React.createElement('button', { type: "button", onClick: () => demanderAchatLicence(t, val.validateur_email, lic, String(f.local || "").trim().toLowerCase() + "@" + f.domaine), disabled: provBusy, style: { ...petitBtn, background: "#1a1a3e", color: "white", border: "none", fontWeight: 700 } }, "📧 Demander l'achat au valideur")),
         React.createElement('label', { key: "lgm", style: lbl }, "Groupes Microsoft 365"),
         d.form && d.form.groupesMail && note("Demandé par l'hôtel : " + d.form.groupesMail, "#5A4A00", "#FFF6D6", "gm"),
         ajoutables.length > 0 && React.createElement('input', { key: "fg", value: provFiltreGroupes, onChange: e => setProvFiltreGroupes(e.target.value), placeholder: "Filtrer les groupes…", style: { ...champ, marginBottom: 6 } }),

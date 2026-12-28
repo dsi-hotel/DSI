@@ -366,7 +366,10 @@ function ComptesSuperviseurs({ hotel }) {
 
   // Mail au superviseur avec un lien (24 h) qui ouvre l'ajout d'un téléphone après sa connexion habituelle
   const envoyerLienMfa = async (c) => {
-    if (!confirm("Envoyer à " + c.email + " un lien pour ajouter un téléphone (double authentification) ?\n\nLe lien est valable 24 h ; la personne devra d'abord se connecter normalement.")) return;
+    const saisi = window.prompt("Adresse mail à laquelle envoyer le lien d'ajout de téléphone pour " + (c.full_name || c.email) + " (valable 24 h) :\n\nLa personne devra ensuite se connecter avec son identifiant " + c.email + ".", c.email);
+    if (saisi === null) return;
+    const dest = String(saisi).trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(dest)) { setMsg("Adresse mail invalide : " + dest); return; }
     setBusy(true); setMsg("");
     try {
       const lien = window.location.origin + "/?ajout_mfa=1&exp=" + (Date.now() + 24 * 3600000);
@@ -380,9 +383,9 @@ function ComptesSuperviseurs({ hotel }) {
         "Vous n'êtes pas à l'origine de cette demande ? Ignorez ce mail et prévenez-nous.\n\nCordialement,";
       const mail = buildSignedEmail(texte);
       const res = await fetchEmailApi({ method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ to: c.email, subject: "Portail DSI Hotel — ajouter un téléphone à votre double authentification", text: mail.text, html: mail.html, replyTo: SUPPORT_EMAIL, fromName: "DSI Hotel Support" }) });
+        body: JSON.stringify({ to: dest, subject: "Portail DSI Hotel — ajouter un téléphone à votre double authentification", text: mail.text, html: mail.html, replyTo: SUPPORT_EMAIL, fromName: "DSI Hotel Support" }) });
       if (!res.ok) throw new Error("envoi refusé (" + res.status + ")");
-      setMsg("✓ Lien envoyé à " + c.email + " (valable 24 h).");
+      setMsg("✓ Lien envoyé à " + dest + " (valable 24 h).");
     } catch (err) { setMsg("Le mail n'a pas pu partir : " + (err.message || err)); }
     finally { setBusy(false); }
   };

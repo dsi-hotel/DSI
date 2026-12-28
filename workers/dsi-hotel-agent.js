@@ -95,7 +95,8 @@ const MAX_SCRIPTS = 3;                 // scripts par tour (limite de 50 sous-re
 const MAX_POSTES_MULTI = 5;            // PC cités par le client traités dans le même passage (ex. réinstaller Adobe sur 4 PC)
 const MAX_LANCEMENTS = 6;              // lancements (PC × scripts) par passage
 const MAX_MESSAGES = 15;
-const MAX_TOURS = 8;                   // tours d'analyse (ex. MARSHA : diagnostic, préparation, portail, agent, BlueZone, conclusion)
+const MAX_TOURS = 8;
+const MAX_TOURS_ASSISTE = 4;          // mode assisté : diagnostic → correction (ex. déverrouillage AD) → contrôle, chaque lancement validé par le technicien                   // tours d'analyse (ex. MARSHA : diagnostic, préparation, portail, agent, BlueZone, conclusion)
 const MAX_REPONSES_DEFAUT = 3;         // réponses automatiques par ticket avant passage à un technicien (AGENT_MAX_REPONSES)
 const AGENT_URL_DEFAUT = "https://dsi-hotel-agent.jeremie-beal.workers.dev";
 const ATTENTE_SCRIPTS_MIN = 10;        // délai max d'attente des résultats de scripts (agent_scripts.attente_min pour en changer)
@@ -1071,7 +1072,7 @@ async function analyser(env, dossier, options) {
     .map(r => ({ cle: String(r.cle), tour: r.tour || null, pc: ((ninja.postes_cites.concat(ninja.serveurs)).find(x => String(x.id) === String(r.deviceId)) || {}).hostname || null, resultat: r.resultat == null ? "pas de résultat (script en échec ou trop long)" : JSON.stringify(r.resultat).slice(0, 4000) }));
 
   const tour = options.tour || 1;
-  const toursMax = auto ? MAX_TOURS : 2;
+  const toursMax = auto ? MAX_TOURS : MAX_TOURS_ASSISTE;
   const contexte = {
     mode: auto ? "automatique : ta réponse sera envoyée directement au client" : "assisté : un technicien relira ta réponse",
     tour, tours_max: toursMax,
@@ -3240,7 +3241,7 @@ async function routeAuditActualiser(env, body) {
 async function routeProposer(env, body, auth) {
   if (!uuidValide(body.ticketId)) return { status: 400, body: { error: "ticketId invalide" } };
   const dossier = await chargerTicket(env, body.ticketId);
-  const a = await analyser(env, dossier, { auto: false, deviceId: body.deviceId, resultatsScripts: body.resultatsScripts, tour: (Array.isArray(body.resultatsScripts) && body.resultatsScripts.length) ? 2 : 1 });
+  const a = await analyser(env, dossier, { auto: false, deviceId: body.deviceId, resultatsScripts: body.resultatsScripts, tour: Math.min(MAX_TOURS_ASSISTE, 1 + (Array.isArray(body.resultatsScripts) ? body.resultatsScripts.length : 0)) });
   const p = a.propre;
   if (p.reponse_client) p.reponse_client = p.reponse_client + "\n\nCordialement,";
   const propositionId = await journaliser(env, a, dossier.t, auth.user.id, "assiste", "proposee");

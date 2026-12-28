@@ -3638,6 +3638,293 @@ function envPropre(env) {
   return e;
 }
 
+/* ==================== Apprentissage : Oscar relit les tickets et propose des améliorations ==================== */
+// Chaque nuit (et, au début, sur l'historique des 2 derniers mois, par tranches de 2 jours), Oscar relit les tickets
+// fermés : ses propres réponses, celles des techniciens, ses escalades, les propositions jugées inutiles. Il en tire des
+// SUGGESTIONS (nouvelle procédure, procédure à corriger, réponse type, autre) envoyées par mail le matin. RIEN n'est appliqué
+// sans le clic d'un humain sur la page de la suggestion. Les nouvelles procédures arrivent en « Agent (en test) ».
+const APPR_TRANCHE_MS = 2 * 86400000;      // tranche relue par passage pendant le rattrapage de l'historique
+const APPR_MAX_TICKETS = 45;               // tickets par passage (taille du dossier envoyé au modèle)
+const APPR_MAX_MODIFS = 3;                 // procédures réécrites par passage (un appel modèle chacune)
+const APPR_HEURE_NUIT = 3, APPR_HEURE_MAIL = 7;   // heures de Paris
+
+async function apprentissageTick(env, maintenant) {
+  if (String(env.AGENT_APPRENTISSAGE || "on").toLowerCase() === "off") return false;
+  const e = ((await sbJson(env, "agent_apprentissage?id=eq.1&select=*").catch(() => [])) || [])[0];
+  if (!e) return false;
+  const h = heureParis(maintenant), now = maintenant.getTime();
+  const jourParis = d => new Date(d.getTime() + decalageParisMs(d)).toISOString().slice(0, 10);
+  // 1) Mail du matin : suggestions pas encore envoyées
+  if (h === APPR_HEURE_MAIL && (!e.dernier_mail || jourParis(new Date(e.dernier_mail)) !== jourParis(maintenant))) {
+    await sb(env, "agent_apprentissage?id=eq.1", { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ dernier_mail: maintenant.toISOString() }) });
+    await apprentissageMail(env).catch(x => console.log("Apprentissage (mail) : " + ((x && x.message) || x)));
+    return true;
+  }
+  // 2) Relecture : rattrapage de l'historique (toutes les 10 min) ou passage de la nuit
+  const curseur = new Date(e.curseur).getTime();
+  const dernier = e.dernier_passage ? new Date(e.dernier_passage).getTime() : 0;
+  const rattrapage = curseur < now - APPR_TRANCHE_MS - 3600000;
+  const du = rattrapage ? now - dernier > 10 * 60000 : (h === APPR_HEURE_NUIT && now - dernier > 20 * 3600000);
+  if (!du) return false;
+  await sb(env, "agent_apprentissage?id=eq.1", { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ dernier_passage: maintenant.toISOString() }) });
+  const fin = rattrapage ? new Date(curseur + APPR_TRANCHE_MS) : maintenant;
+  try {
+    const r = await apprentissagePassage(env, new Date(curseur), fin);
+    await sb(env, "agent_apprentissage?id=eq.1", { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ curseur: r.curseur, derniere_erreur: null }) });
+    console.log("Apprentissage : " + JSON.stringify(r));
+  } catch (x) {
+    const m = String((x && x.message) || x).slice(0, 500);
+    console.log("Apprentissage : erreur " + m);
+    await sb(env, "agent_apprentissage?id=eq.1", { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ derniere_erreur: m }) }).catch(() => {});
+  }
+  return true;
+}
+
+function apprTexte(s, n) { return String(s || "").replace(/\r/g, "").replace(/\n{3,}/g, "\n\n").replace(/[ \t]+/g, " ").trim().slice(0, n); }
+// Section « QUAND L'UTILISER » d'une procédure (résumé envoyé au modèle pour toutes les procédures)
+function apprResume(contenu) {
+  const c = String(contenu || "");
+  const i = c.search(/QUAND L'UTILISER/i);
+  const bloc = i >= 0 ? c.slice(i, i + 900) : c.slice(0, 600);
+  const j = bloc.slice(20).search(/\n[A-ZÉÈÀ' ]{6,}\n/);
+  return apprTexte(j > 0 ? bloc.slice(0, j + 20) : bloc, 700);
+}
+
+async function apprentissagePassage(env, debut, fin) {
+  const iso = d => encodeURIComponent(d.toISOString());
+  const ts = (await sbJson(env, `tickets?closed_at=gte.${iso(debut)}&closed_at=lt.${iso(fin)}&select=id,reference,subject,category,message,contact_email,contact_name,contact_role,note_interne,donnees_formulaire,created_at,closed_at,hotels(name)&order=closed_at.asc&limit=200`)) || [];
+  const garder = ts.filter(t => !horsPerimetre(env, t) && !/^\s*(🔴|\[Agent|\[TEST)/.test(String(t.subject || "")) && !/alerte|monitoring/i.test(String(t.contact_role || "")));
+  const lot = garder.slice(0, APPR_MAX_TICKETS);
+  // Curseur : fin de la tranche, ou date de fermeture du dernier ticket relu si la tranche a été coupée
+  const curseur = garder.length > APPR_MAX_TICKETS ? lot[lot.length - 1].closed_at : fin.toISOString();
+  if (!lot.length) return { curseur, tickets: 0, suggestions: 0 };
+  const ids = lot.map(t => t.id).join(",");
+  const [msgs, trs, props, procs, ouvertes, refusees] = await Promise.all([
+    sbJson(env, `ticket_messages?ticket_id=in.(${ids})&select=id,ticket_id,sender_role,sender_name,body,created_at&order=created_at.asc&limit=1500`),
+    sbJson(env, `agent_traitements?ticket_id=in.(${ids})&select=ticket_id,etat,procedure_id,messages_agent`),
+    sbJson(env, `agent_propositions?ticket_id=in.(${ids})&select=ticket_id,mode,statut,procedure_id,proposition,cree_le&order=cree_le.asc`),
+    sbJson(env, "procedures_internes?categorie=in." + encodeURIComponent('(Agent,"Agent (en test)")') + "&select=id,titre,categorie,contenu,updated_at"),
+    sbJson(env, `agent_suggestions?statut=eq.proposee&select=id,type,titre,constat,tickets,procedure_id&order=cree_le.desc&limit=40`),
+    sbJson(env, `agent_suggestions?statut=eq.refusee&select=titre,commentaire&order=traite_le.desc&limit=25`),
+  ]);
+  const procParId = new Map((procs || []).map(p => [p.id, p]));
+  const dossiers = lot.map(t => {
+    const tr = (trs || []).find(x => x.ticket_id === t.id) || {};
+    const oscarIds = new Set(Array.isArray(tr.messages_agent) ? tr.messages_agent : []);
+    const fil = (msgs || []).filter(m => m.ticket_id === t.id).slice(0, 14).map(m => ({
+      de: m.sender_role === "client" ? "client" : oscarIds.has(m.id) ? "oscar" : /^validation$/i.test(m.sender_name || "") ? "validation" : "technicien",
+      texte: apprTexte(m.body, m.sender_role === "client" ? 700 : 900) }));
+    const pr = (props || []).filter(p => p.ticket_id === t.id).slice(-3).map(p => ({ mode: p.mode, avis_technicien: p.statut || null,
+      procedure: (procParId.get(p.procedure_id) || {}).titre || null, statut: p.proposition && p.proposition.statut,
+      raison: apprTexte(p.proposition && (p.proposition.raison_technicien || p.proposition.analyse_interne), 400) }));
+    return { ref: t.reference, hotel: (t.hotels && t.hotels.name) || null, sujet: apprTexte(t.subject, 160), categorie: t.category,
+      formulaire: t.donnees_formulaire && t.donnees_formulaire.template ? t.donnees_formulaire.template : null,
+      demande: apprTexte(t.message, 900), fil, oscar: { etat: tr.etat || "jamais traité", procedure: (procParId.get(tr.procedure_id) || {}).titre || null, propositions: pr },
+      notes: apprTexte(String(t.note_interne || "").split("\n").filter(l => !/^\[🤖/.test(l)).join("\n"), 400) || undefined };
+  });
+  const contexte = {
+    periode: { du: debut.toISOString().slice(0, 10), au: fin.toISOString().slice(0, 10) },
+    procedures: (procs || []).map(p => ({ id: p.id, titre: p.titre, categorie: p.categorie, quand: apprResume(p.contenu) })),
+    suggestions_en_attente: (ouvertes || []).map(s => ({ id: s.id, type: s.type, titre: s.titre, tickets: s.tickets })),
+    suggestions_refusees: (refusees || []).map(s => ({ titre: s.titre, motif: s.commentaire || null })),
+    tickets: dossiers,
+  };
+  const modele = String(env.AGENT_MODELE_APPRENTISSAGE || env.AGENT_MODELE || MODELE_DEFAUT).trim();
+  const out = await apprAppel(env, modele, CONSIGNES_APPRENTISSAGE, OUTIL_SUGGESTIONS, "Voici les tickets fermés sur la période et les procédures d'Oscar. Rends tes suggestions avec l'outil « suggestions ».\n\n<dossier>\n" + JSON.stringify(contexte) + "\n</dossier>");
+  const brutes = Array.isArray(out.suggestions) ? out.suggestions.slice(0, 6) : [];
+  let n = 0, completees = 0, modifs = 0;
+  for (const s of brutes) {
+    const refs = [...new Set((Array.isArray(s.tickets) ? s.tickets : []).map(String).filter(r => /^DSI-\d{4}-\d+$/.test(r)))].slice(0, 30);
+    const exist = s.completer_suggestion_id && (ouvertes || []).find(o => o.id === s.completer_suggestion_id);
+    if (exist) {
+      const tous = [...new Set([...(exist.tickets || []), ...refs])].slice(0, 60);
+      await sb(env, `agent_suggestions?id=eq.${exist.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ tickets: tous, constat: apprTexte((exist.constat || "") + (s.constat ? "\n+ " + s.constat : ""), 3000) }) });
+      completees++; continue;
+    }
+    const type = ["nouvelle_procedure", "modifier_procedure", "reponse_type", "autre"].includes(s.type) ? s.type : "autre";
+    const titre = apprTexte(s.titre, 200);
+    if (!titre) continue;
+    const ligne = { type, titre, constat: apprTexte(s.constat, 3000), changement: apprTexte(s.changement, 3000) || null, tickets: refs,
+      priorite: ["haute", "moyenne", "basse"].includes(s.priorite) ? s.priorite : "moyenne", jeton: jetonAleatoire(32), modele,
+      periode_debut: debut.toISOString(), periode_fin: fin.toISOString() };
+    if (type === "modifier_procedure") {
+      const p = procParId.get(String(s.procedure_id || ""));
+      if (!p || modifs >= APPR_MAX_MODIFS) continue;
+      modifs++;
+      const r = await apprAppel(env, modele, CONSIGNES_REECRITURE, OUTIL_REECRITURE, "<procedure>\n" + p.contenu + "\n</procedure>\n\n<modification_demandee>\n" + ligne.changement + "\n\nConstat : " + ligne.constat + "\n</modification_demandee>").catch(() => null);
+      const texte = r && String(r.contenu || "").trim();
+      if (!texte || texte.length < 200 || texte === p.contenu.trim()) continue;
+      Object.assign(ligne, { procedure_id: p.id, procedure_maj_le: p.updated_at || null, contenu_avant: p.contenu, contenu_propose: texte.slice(0, 30000) });
+    } else if (type === "nouvelle_procedure" || type === "reponse_type") {
+      const texte = String(s.contenu || "").trim();
+      if (texte.length < 80) continue;
+      ligne.contenu_propose = texte.slice(0, 30000);
+    }
+    await sbJson(env, "agent_suggestions", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify(ligne) });
+    n++;
+  }
+  return { curseur, tickets: lot.length, suggestions: n, completees };
+}
+
+function jetonAleatoire(n) {
+  const a = new Uint8Array(n); crypto.getRandomValues(a);
+  const c = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+  return [...a].map(x => c[x % c.length]).join("");
+}
+
+async function apprAppel(env, modele, systeme, outil, texte) {
+  if (!env.ANTHROPIC_API_KEY) throw new Error("ANTHROPIC_API_KEY non configurée");
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST", headers: { "x-api-key": env.ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01", "Content-Type": "application/json" },
+    body: JSON.stringify({ model: modele, max_tokens: 12000, system: systeme + "\n\nTu réponds UNIQUEMENT en appelant l'outil « " + outil.name + " », une seule fois.",
+      tools: [outil], tool_choice: { type: "auto" }, messages: [{ role: "user", content: texte }] }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error("API Claude " + res.status + " : " + ((data.error && data.error.message) || "erreur"));
+  const bloc = (data.content || []).find(b => b.type === "tool_use" && b.name === outil.name);
+  if (bloc) return bloc.input || {};
+  const t = (data.content || []).filter(b => b.type === "text").map(b => b.text).join("\n");
+  const i = t.indexOf("{"), j = t.lastIndexOf("}");
+  if (i >= 0 && j > i) { try { return JSON.parse(t.slice(i, j + 1)); } catch (_) {} }
+  throw new Error("Réponse inattendue du modèle");
+}
+
+const CONSIGNES_APPRENTISSAGE = `Tu es Oscar, l'agent de support de DSI Hotel (infogérance informatique d'hôtels). Tu relis les tickets FERMÉS d'une période pour t'améliorer.
+Pour chaque ticket tu as : la demande du client, le fil (client / oscar / technicien / validation), ce qu'Oscar a fait (état final, procédure suivie, raisons d'escalade, avis du technicien : « rejetee » = proposition jugée inutile), et les notes des techniciens.
+
+But : proposer des AMÉLIORATIONS concrètes, utiles et sûres, que l'équipe validera une par une :
+- nouvelle_procedure : un problème qui revient (au moins 2 tickets, ou 1 seul si c'est grave ou très simple à automatiser) traité à la main par les techniciens, sans procédure Agent. « contenu » = la procédure COMPLÈTE au format des procédures existantes : « TITRE : Agent — … », « CATÉGORIE : Agent », puis QUAND L'UTILISER, PRINCIPE, DÉROULÉ (étapes numérotées), RÉPONSE AU CLIENT, ESCALADE (technicien). Elle reprend ce que les techniciens ont réellement fait et répondu dans les tickets cités.
+- modifier_procedure : une procédure existante mal suivie, trop prudente (Oscar a escaladé alors que la procédure aurait pu s'appliquer), qui manque un cas fréquent, ou dont la réponse a dû être corrigée par un technicien. « procedure_id » = l'id de la procédure, « changement » = la modification PRÉCISE à faire (quoi ajouter / remplacer, où, avec le texte), pas une idée vague.
+- reponse_type : une réponse que les techniciens écrivent souvent à la main (même contenu sur plusieurs tickets). « contenu » = le texte prêt à l'emploi, vouvoiement, sans « Bonjour » ni signature.
+- autre : une amélioration qui n'est pas du texte de procédure (script NinjaOne à créer, inventaire à corriger, formulaire du portail à revoir, tickets en double à fusionner…). Décris-la dans « changement ».
+
+Règles :
+- Appuie chaque suggestion sur des tickets PRÉCIS (références) et chiffre le constat (« 4 tickets en 2 semaines à HGI Bordeaux… »). Pas de suggestion sans preuve dans les tickets.
+- Ne propose JAMAIS de donner à Oscar le droit de modifier seul l'Active Directory, Microsoft 365, des mots de passe ou des droits : ces actions restent au « Oui » d'un technicien. Jamais de mot de passe, de clé ou de secret dans une suggestion.
+- Respecte les règles existantes : demandes de comptes / mots de passe Microsoft 365 par mail -> portail ; réinitialisation ou renommage de session Windows -> fiche « Session Windows » préparée par Oscar ; comptes des groupes hôteliers (Marriott, Hilton, IHG) et Opera / Oracle -> technicien ; la réponse au client ne décrit jamais les contrôles internes.
+- Ne répète pas une suggestion déjà en attente : si tes tickets la confirment, renvoie-la avec completer_suggestion_id = son id et seulement les nouveaux tickets. Ne repropose pas une suggestion refusée (voir leurs motifs) sauf fait nouveau important.
+- Ignore les tickets isolés sans enseignement, les alertes automatiques, les demandes hors informatique.
+- Au plus 6 suggestions, les plus utiles d'abord. Aucune si rien d'utile : c'est une bonne réponse.
+- En français, clair et concret.`;
+
+const OUTIL_SUGGESTIONS = {
+  name: "suggestions",
+  description: "Améliorations proposées à l'équipe DSI Hotel à partir des tickets relus",
+  input_schema: { type: "object", required: ["suggestions"], properties: {
+    suggestions: { type: "array", items: { type: "object", required: ["type", "titre", "constat", "tickets", "priorite"], properties: {
+      type: { type: "string", enum: ["nouvelle_procedure", "modifier_procedure", "reponse_type", "autre"] },
+      titre: { type: "string", description: "Titre court de la suggestion" },
+      constat: { type: "string", description: "Ce qui a été observé dans les tickets, chiffré" },
+      tickets: { type: "array", items: { type: "string" }, description: "Références des tickets qui le prouvent (DSI-AAAA-NNNN)" },
+      procedure_id: { type: ["string", "null"], description: "modifier_procedure : id de la procédure à modifier" },
+      changement: { type: ["string", "null"], description: "modifier_procedure / autre : la modification précise à faire" },
+      contenu: { type: ["string", "null"], description: "nouvelle_procedure : la procédure complète ; reponse_type : le texte de la réponse" },
+      priorite: { type: "string", enum: ["haute", "moyenne", "basse"] },
+      completer_suggestion_id: { type: ["string", "null"], description: "Si la suggestion existe déjà en attente : son id (seuls les tickets sont ajoutés)" },
+    } } },
+  } },
+};
+
+const CONSIGNES_REECRITURE = `Tu modifies une procédure de l'agent Oscar (DSI Hotel). Applique EXACTEMENT la modification demandée et rien d'autre : garde tout le reste du texte mot pour mot (titre, sections, règles de sécurité, noms de scripts). Ne retire aucune règle de sécurité. Rends la procédure COMPLÈTE modifiée.`;
+const OUTIL_REECRITURE = { name: "procedure", description: "La procédure complète après modification",
+  input_schema: { type: "object", required: ["contenu"], properties: { contenu: { type: "string" } } } };
+
+// Mail du matin : nouvelles suggestions, chacune avec un lien vers sa page (Appliquer / Refuser)
+async function apprentissageMail(env) {
+  const ss = (await sbJson(env, "agent_suggestions?statut=eq.proposee&mail_envoye_le=is.null&select=id,type,titre,constat,changement,tickets,priorite,jeton,procedure_id,procedures_internes(titre)&order=cree_le.asc&limit=40")) || [];
+  if (!ss.length) return { envoye: 0 };
+  const attente = ((await sbJson(env, "agent_suggestions?statut=eq.proposee&select=id").catch(() => [])) || []).length;
+  const base = String(env.AGENT_URL || AGENT_URL_DEFAUT).trim().replace(/\/+$/, "");
+  const lib = { nouvelle_procedure: "🆕 Nouvelle procédure", modifier_procedure: "✏️ Procédure à corriger", reponse_type: "💬 Réponse type", autre: "🔧 Autre amélioration" };
+  const ordre = { haute: 0, moyenne: 1, basse: 2 };
+  ss.sort((a, b) => (ordre[a.priorite] ?? 1) - (ordre[b.priorite] ?? 1));
+  const blocs = ss.map(s => `<div style="border:1px solid #E3E8F0;border-radius:10px;padding:14px 16px;margin:0 0 12px">
+    <div style="font-size:12px;color:#6B46C1;font-weight:700">${lib[s.type] || s.type}${s.priorite === "haute" ? " · <span style=\"color:#C53030\">priorité haute</span>" : ""}</div>
+    <div style="font-size:15px;font-weight:700;color:#1a1a3e;margin:4px 0 6px">${echapper(s.titre)}</div>
+    ${s.procedures_internes && s.procedures_internes.titre ? `<div style="font-size:12px;color:#555;margin-bottom:6px">Procédure : ${echapper(s.procedures_internes.titre)}</div>` : ""}
+    <div style="font-size:13px;color:#333;line-height:1.5;white-space:pre-wrap">${echapper(String(s.constat || "").slice(0, 700))}</div>
+    <div style="font-size:12px;color:#777;margin-top:6px">Tickets : ${echapper((s.tickets || []).slice(0, 12).join(", "))}${(s.tickets || []).length > 12 ? "…" : ""}</div>
+    <div style="margin-top:10px"><a href="${base}/suggestion?jeton=${s.jeton}" style="display:inline-block;background:#1F4E8C;color:#fff;text-decoration:none;font-weight:600;font-size:13px;padding:8px 16px;border-radius:7px">Voir et décider →</a></div></div>`).join("");
+  const html = `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:680px;margin:auto;color:#333">
+    <div style="background:#1a1a3e;color:#fff;padding:16px 20px;border-radius:10px 10px 0 0"><b>Oscar</b> — ${ss.length} suggestion${ss.length > 1 ? "s" : ""} d'amélioration</div>
+    <div style="border:1px solid #E8E8F0;border-top:none;border-radius:0 0 10px 10px;padding:18px 20px">
+    <p style="margin-top:0">J'ai relu les tickets fermés et je propose les améliorations ci-dessous. Rien n'est appliqué sans votre clic ; une nouvelle procédure arrive en « Agent (en test) ».${attente > ss.length ? ` (${attente} suggestions en attente au total.)` : ""}</p>
+    ${blocs}</div></div>`;
+  const dest = String(env.AGENT_RAPPORT_DEST || RAPPORT_DEST_DEFAUT).split(",").map(x => x.trim()).filter(x => /^[^@\s]+@[^@\s]+$/.test(x));
+  for (const to of dest) await envoyerEmail(env, { to, subject: `Oscar — ${ss.length} suggestion${ss.length > 1 ? "s" : ""} d'amélioration`, html, fromName: "Oscar – DSI Hotel" });
+  await sb(env, `agent_suggestions?id=in.(${ss.map(s => s.id).join(",")})`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ mail_envoye_le: new Date().toISOString() }) });
+  return { envoye: ss.length, a: dest };
+}
+
+// Page d'une suggestion (lien du mail) : consultation en GET, décision en POST uniquement (les antivirus de mail suivent les liens)
+function apprPage(titre, corps) {
+  return new Response(`<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${echapper(titre)}</title>
+<style>body{font-family:system-ui,-apple-system,sans-serif;background:#F4F6FA;color:#1a1a3e;margin:0;padding:24px}main{max-width:980px;margin:auto;background:#fff;border:1px solid #E3E8F0;border-radius:12px;padding:22px 26px}
+h1{font-size:20px;margin:0 0 6px}.meta{font-size:13px;color:#667}.bloc{margin:16px 0}.bloc h2{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:#5A6B85;margin:0 0 6px}
+pre{white-space:pre-wrap;background:#F7F8FB;border:1px solid #E6E9F0;border-radius:8px;padding:12px;font-size:12.5px;line-height:1.5;max-height:520px;overflow:auto;font-family:inherit}
+.deux{display:grid;grid-template-columns:1fr 1fr;gap:12px}@media(max-width:760px){.deux{grid-template-columns:1fr}}
+button{border:none;border-radius:8px;padding:11px 20px;font-size:14px;font-weight:700;cursor:pointer}textarea{width:100%;box-sizing:border-box;border:1px solid #D5DCE8;border-radius:8px;padding:8px;font:inherit;font-size:13px}
+.ok{background:#256029;color:#fff}.non{background:#fff;color:#C53030;border:1px solid #E53E3E}.note{padding:10px 12px;border-radius:8px;font-size:13px}</style></head><body><main>${corps}</main></body></html>`,
+    { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer" } });
+}
+
+async function routeSuggestion(env, request, url) {
+  let jeton = "", choix = "", commentaire = "";
+  if (request.method === "POST") {
+    const f = await request.formData().catch(() => null);
+    jeton = String((f && f.get("jeton")) || ""); choix = String((f && f.get("choix")) || ""); commentaire = String((f && f.get("commentaire")) || "").trim().slice(0, 1000);
+  } else jeton = String(url.searchParams.get("jeton") || "");
+  jeton = jeton.replace(/[^A-Za-z0-9]/g, "").slice(0, 64);
+  if (jeton.length < 24) return apprPage("Suggestion", "<h1>Lien invalide</h1>");
+  const s = ((await sbJson(env, `agent_suggestions?jeton=eq.${jeton}&select=*,procedures_internes(id,titre,contenu,updated_at)`).catch(() => [])) || [])[0];
+  if (!s) return apprPage("Suggestion", "<h1>Suggestion introuvable</h1>");
+  if (Date.now() - new Date(s.cree_le).getTime() > 45 * 86400000 && s.statut === "proposee") return apprPage("Suggestion", "<h1>Lien expiré</h1><p>Cette suggestion date de plus de 45 jours.</p>");
+  const p = s.procedures_internes;
+  let message = "";
+  if (request.method === "POST" && s.statut === "proposee" && (choix === "appliquer" || choix === "refuser")) {
+    const quand = new Date().toISOString();
+    const prendre = await sbJson(env, `agent_suggestions?id=eq.${s.id}&statut=eq.proposee`, { method: "PATCH", headers: { Prefer: "return=representation" },
+      body: JSON.stringify({ statut: choix === "refuser" ? "refusee" : "appliquee", traite_le: quand, commentaire: commentaire || null }) }).catch(() => null);
+    if (!prendre || !prendre.length) message = `<div class="note" style="background:#FFFBEB;color:#8A6D1F">Une décision a déjà été prise sur cette suggestion.</div>`;
+    else if (choix === "refuser") { s.statut = "refusee"; message = `<div class="note" style="background:#FDECEC;color:#C53030">Suggestion refusée${commentaire ? " — motif enregistré : Oscar en tiendra compte" : ""}.</div>`; }
+    else {
+      let ok = true, detail = "";
+      try {
+        if (s.type === "modifier_procedure") {
+          if (!p || !s.contenu_propose) throw new Error("procédure introuvable");
+          if (s.procedure_maj_le && p.updated_at && new Date(p.updated_at).getTime() !== new Date(s.procedure_maj_le).getTime()) throw new Error("la procédure a été modifiée depuis cette suggestion : elle n'a PAS été changée (suggestion périmée)");
+          await sbJson(env, `procedures_internes?id=eq.${p.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ contenu: s.contenu_propose, updated_at: quand }) });
+          detail = "Procédure « " + p.titre + " » mise à jour (l'ancienne version est gardée dans la suggestion).";
+        } else if (s.type === "nouvelle_procedure") {
+          const t1 = (String(s.contenu_propose || "").match(/^\s*TITRE\s*:\s*(.+)$/mi) || [])[1];
+          await sbJson(env, "procedures_internes", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ titre: apprTexte(t1 || s.titre, 200), categorie: "Agent (en test)", contenu: s.contenu_propose }) });
+          detail = "Procédure créée en « Agent (en test) » : testez-la puis passez-la en catégorie « Agent » pour qu'Oscar l'utilise.";
+        } else if (s.type === "reponse_type") {
+          await sbJson(env, "reponses_types", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ titre: apprTexte(s.titre, 150), contenu: s.contenu_propose, position: 999 }) });
+          detail = "Réponse type ajoutée (menu « Insérer une réponse type… »).";
+        } else detail = "Notée comme faite : cette amélioration est à réaliser à la main.";
+      } catch (x) {
+        ok = false; detail = String((x && x.message) || x);
+        await sb(env, `agent_suggestions?id=eq.${s.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ statut: /périmée/.test(detail) ? "perimee" : "proposee", traite_le: null }) }).catch(() => {});
+      }
+      s.statut = ok ? "appliquee" : s.statut;
+      message = `<div class="note" style="background:${ok ? "#EAF6EC" : "#FDECEC"};color:${ok ? "#256029" : "#C53030"}">${ok ? "✅ " : "❌ Non appliquée : "}${echapper(detail)}</div>`;
+    }
+  }
+  const lib = { nouvelle_procedure: "🆕 Nouvelle procédure", modifier_procedure: "✏️ Procédure à corriger", reponse_type: "💬 Réponse type", autre: "🔧 Autre amélioration" };
+  const etat = { proposee: "En attente de décision", appliquee: "✅ Appliquée", refusee: "⛔ Refusée", perimee: "⌛ Périmée (procédure modifiée entre-temps)" }[s.statut] || s.statut;
+  let corps = `<div class="meta">${lib[s.type] || s.type} · priorité ${echapper(s.priorite)} · ${etat}</div><h1>${echapper(s.titre)}</h1>${message}
+  <div class="bloc"><h2>Constat</h2><pre>${echapper(s.constat || "")}</pre><div class="meta">Tickets : ${echapper((s.tickets || []).join(", "))}</div></div>`;
+  if (s.changement) corps += `<div class="bloc"><h2>${s.type === "autre" ? "Amélioration proposée" : "Modification demandée"}</h2><pre>${echapper(s.changement)}</pre></div>`;
+  if (s.type === "modifier_procedure" && s.contenu_propose) corps += `<div class="bloc"><h2>Procédure « ${echapper((p && p.titre) || "?")} »</h2><div class="deux"><div><div class="meta">Avant</div><pre>${echapper(s.contenu_avant || "")}</pre></div><div><div class="meta">Après</div><pre>${echapper(s.contenu_propose)}</pre></div></div></div>`;
+  else if (s.contenu_propose) corps += `<div class="bloc"><h2>${s.type === "reponse_type" ? "Texte de la réponse type" : "Procédure proposée"}</h2><pre>${echapper(s.contenu_propose)}</pre></div>`;
+  if (s.statut === "proposee") corps += `<form method="POST" action="/suggestion" class="bloc"><input type="hidden" name="jeton" value="${jeton}">
+    <h2>Votre décision</h2><textarea name="commentaire" rows="2" placeholder="Commentaire (facultatif ; en cas de refus, le motif aide Oscar à ne pas reproposer)"></textarea>
+    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:10px"><button class="non" name="choix" value="refuser">❌ Refuser</button><button class="ok" name="choix" value="appliquer">✅ ${s.type === "autre" ? "Marquer comme fait" : "Appliquer"}</button></div></form>`;
+  else if (s.commentaire) corps += `<div class="bloc"><h2>Commentaire</h2><pre>${echapper(s.commentaire)}</pre></div>`;
+  return apprPage(s.titre, corps);
+}
+
 export default {
   async fetch(request, rawEnv, ctx) {
     const env = envPropre(rawEnv);
@@ -3673,6 +3960,7 @@ export default {
       if (request.method === "GET" && url.pathname === "/sophos/installeur") return await routeSophosInstalleur(env, request);
       // Mot de passe provisoire du script « DSI - AD Creer compte » (jeton à usage unique, lu une seule fois)
       if (request.method === "GET" && url.pathname === "/provisioning/secret") return await routeProvSecret(env, request);
+      if ((request.method === "GET" || request.method === "POST") && url.pathname === "/suggestion") return await routeSuggestion(env, request, url);
       if (request.method === "GET" && url.pathname === "/ninja/callback") {
         try { return await routeNinjaCallback(env, request); }
         catch (e) { return pageSimple("Erreur", String((e && e.message) || e), false); }
@@ -3703,6 +3991,9 @@ export default {
     // (limite de sous-requêtes du plan gratuit) ; le passage suivant de l'agent a lieu 2 min plus tard.
     const faitAudit = await auditCronTick(env, new Date(event.scheduledTime || Date.now())).catch(e => { console.log("Audit sécurité : " + ((e && e.message) || e)); return false; });
     if (faitAudit) return;
+    // Apprentissage (relecture des tickets fermés, suggestions, mail du matin) : passage dédié, comme l'audit
+    const faitAppr = await apprentissageTick(env, new Date(event.scheduledTime || Date.now())).catch(e => { console.log("Apprentissage : " + ((e && e.message) || e)); return false; });
+    if (faitAppr) return;
     ctx.waitUntil(sb(env, `provisioning_secrets?cree_le=lt.${encodeURIComponent(new Date(Date.now() - 3600000).toISOString())}`, { method: "DELETE" }).catch(() => {}));
     ctx.waitUntil(passageAuto(env, null));
   },

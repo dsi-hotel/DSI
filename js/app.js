@@ -3901,7 +3901,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
     const essai = ++agRef.current;
     setAgEtat({ phase: "verif", msg: "Lancement sur " + ou + "…", data: d });
     try {
-      const r = await callAgentApi("/verifier", { ticketId: t.id, deviceId: surServeur ? null : pcId, scripts: cles, postesCibles: multi ? multi.map(x => x.deviceId) : null });
+      const r = await callAgentApi("/verifier", { ticketId: t.id, deviceId: surServeur ? null : pcId, scripts: cles, postesCibles: multi ? multi.map(x => x.deviceId) : null, compteAd: (d && d.proposition && d.proposition.compte_ad) || null });
       const deviceId = r.deviceId || pcId; // appareil réellement utilisé (le serveur pour un script serveur)
       const jetons = (r.lances || []).filter(x => x.ok).map(x => ({ cle: x.cle, jeton: x.jeton, deviceId: x.deviceId || deviceId }));
       const echecs = (r.lances || []).filter(x => !x.ok);

@@ -783,7 +783,7 @@ async function appelerClaude(env, contexte, images) {
 function scriptsAutorises(scripts, procedure, auto, serveurs, roles) {
   return scripts.filter(s => {
     if (s.serveur_cible && !serveurDuScript(s, serveurs, roles)) return false; // serveur absent de cet hôtel
-    if (!auto && (s.parametre_etapes || s.parametre_message || s.parametre_compte)) return false; // mode assisté : pas de fenêtre guidée ni de compte AD (bouton dédié)
+    if (!auto && (s.parametre_etapes || s.parametre_message)) return false; // mode assisté : pas de fenêtre guidée (le compte AD est permis : le technicien clique « Lancer »)
     if (!auto && s.lecture_seule) return true;                                // vérifications : toujours
     if (!procedure || !String(procedure.contenu || "").includes(s.cle)) return false; // cité par la procédure
     return s.lecture_seule || s.auto_autorise;
@@ -1096,7 +1096,6 @@ async function analyser(env, dossier, options) {
     microsoft365: microsoft365Public(microsoft365) || "non consulté (pas de tenant Microsoft 365 raccordé, ou ticket sans rapport avec un compte Microsoft 365)",
     scripts_disponibles: scripts.filter(s => auto ? (s.lecture_seule || s.auto_autorise) : ((s.lecture_seule || s.auto_autorise) && !s.parametre_etapes && !s.parametre_message))
       .filter(s => !s.serveur_cible || serveurDuScript(s, ninja.serveurs, ninja.roles))
-      .filter(s => auto || !s.parametre_compte)
       .map(s => ({ cle: s.cle, libelle: s.libelle, description: s.description, modifie_le_pc: !s.lecture_seule, affiche_des_etapes: !!s.parametre_etapes, affiche_un_message: !!s.parametre_message,
         s_execute_sur: s.serveur_cible ? (({ "@DC": "le contrôleur de domaine (Active Directory) de l'hôtel", "@IMPRESSION": "le serveur d'impression de l'hôtel" })[String(s.serveur_cible).trim().toUpperCase()] || "le serveur " + String(s.serveur_cible).toUpperCase() + " de l'hôtel") + " (pas besoin d'identifier le PC du client)" : (ninja.postes_cites.length >= 2 ? "le PC du client, ou chacun des PC de postes_cibles" : "le PC du client"),
         demande_un_compte_ad: !!s.parametre_compte })),
@@ -3265,10 +3264,18 @@ async function routeVerifier(env, body, auth) {
   if (!uuidValide(body.ticketId)) return { status: 400, body: { error: "ticketId invalide" } };
   const deviceId = parseInt(body.deviceId, 10);
   const demandes = [...new Set((Array.isArray(body.scripts) ? body.scripts : []).map(String))].slice(0, MAX_SCRIPTS);
-  const scripts = (await chargerScripts(env)).filter(s => (s.lecture_seule || s.auto_autorise) && !s.parametre_etapes && !s.parametre_message && !s.parametre_compte && demandes.includes(s.cle));
-  if (!scripts.length) return { status: 400, body: { error: "Scripts inconnus ou non autorisés" } };
+  // Scripts sur un compte AD (diagnostic / déverrouillage) : permis quand le technicien lance la proposition d'Oscar,
+  // avec les mêmes contrôles qu'en automatique (identifiant valide, non sensible, demande venue de l'hôtel, pas de boucle).
+  const compteAd = String(body.compteAd || "").trim().replace(/^.*\\/, "").replace(/@.*$/, "");
+  const scripts = (await chargerScripts(env)).filter(s => (s.lecture_seule || s.auto_autorise) && !s.parametre_etapes && !s.parametre_message && demandes.includes(s.cle)
+    && (!s.parametre_compte || (RE_COMPTE_AD.test(compteAd) && !RE_COMPTE_SENSIBLE.test(compteAd))));
+  if (!scripts.length) return { status: 400, body: { error: "Scripts inconnus ou non autorisés (compte AD manquant ou refusé ?)" } };
   const { t, hotel } = await chargerTicket(env, body.ticketId);
   if (!hotel) return { status: 400, body: { error: "Ticket non rattaché à un hôtel" } };
+  if (scripts.some(s => s.parametre_compte && !s.lecture_seule)) {
+    const refus = await controleDeverrouillageAd(env, t, compteAd);
+    if (refus) return { status: 400, body: { error: "Déverrouillage refusé : " + refus } };
+  }
   const org = await organisationDeLHotel(env, hotel);
   if (!org) return { status: 404, body: { error: "Organisation NinjaOne introuvable pour cet hôtel" } };
   // Chaque script part sur son appareil : son serveur réservé, ou le PC choisi (plusieurs serveurs possibles d'un coup)
@@ -3287,7 +3294,7 @@ async function routeVerifier(env, body, auth) {
   const lances = [], noms = [];
   for (const g of groupes) {
     const r = await lancerScripts(env, org.id, g.deviceId, g.scripts, null, null, t.id,
-      { roles: Object.fromEntries(Object.entries(roles || {}).map(([k, v]) => [k, v && v.hostname])) });
+      { roles: Object.fromEntries(Object.entries(roles || {}).map(([k, v]) => [k, v && v.hostname])), compteAd: compteAd || null });
     r.lances.forEach(x => lances.push(Object.assign({}, x, { deviceId: r.deviceId, appareil: r.hostname })));
     noms.push(r.hostname);
   }

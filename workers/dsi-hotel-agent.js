@@ -1786,6 +1786,13 @@ async function traiterTicket(env, ticketId) {
 
   // « Arrivée collaborateur » (nouveau compte ou reprise de poste) : pas d'appel Claude, Oscar prépare la fiche (lecture seule de l'AD)
   if (estCircuitProv(t)) {
+    // Circuit terminé et le client écrit de nouveau (autre demande, correction…) : Oscar ne modifie rien seul, il prévient l'équipe
+    const fc = ((await sbJson(env, `provisioning_fiches?ticket_id=eq.${t.id}&select=statut,decision,maj_le`).catch(() => [])) || [])[0];
+    if (fc && fc.decision && ["terminee", "partielle", "refusee"].includes(fc.statut) && dernierClient && new Date(dernierClient.created_at) > new Date(fc.maj_le)) {
+      const extrait = String(dernierClient.body || "").replace(/\r/g, "").split(/\n\s*(?:Cordialement|Merci,|Bien à vous|Best regards)/i)[0].trim().slice(0, 1500);
+      await provPrevenirEquipe(env, t.id, "nouvelle demande du client", "<p>Le circuit est terminé, mais le client a écrit de nouveau sur ce ticket (" + echapper(dernierClient.sender_name || t.contact_email || "") + ") :</p><blockquote style=\"border-left:3px solid #BFD5F2;margin:0;padding:6px 10px;color:#333\">" + texteVersHtml(extrait) + "</blockquote><p>Oscar ne modifie pas l'AD ni Microsoft 365 de lui-même : à traiter par un technicien (bouton Agent possible).</p>").catch(() => {});
+      return fin({ etat: "humain" }, { action: "réponse du client après la fin du circuit : équipe prévenue" });
+    }
     const r = await provPreparer(env, t.id);
     return fin({ etat: "provisioning" }, { action: "fiche " + (estReprise(t) ? "de reprise" : "de création") + " de compte : " + (r.statut || r.erreur || "?") });
   }

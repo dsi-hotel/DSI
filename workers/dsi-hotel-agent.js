@@ -1145,7 +1145,10 @@ async function analyser(env, dossier, options) {
     statut: ["en_cours", "resolu", "attente_client", "technicien"].includes(p.statut) ? p.statut : "technicien",
     scripts_demandes: [...new Set((Array.isArray(p.scripts_demandes) ? p.scripts_demandes : []).map(String).filter(k => clesAutorisees.has(k)))].slice(0, MAX_SCRIPTS),
     analyse_interne: String(p.analyse_interne || "").slice(0, 4000),
-    reponse_client: String(p.reponse_client || "").replace(/<[^>]+>/g, "").slice(0, 6000).trim(),
+    // Formule d'appel et signature ajoutées par repondreAuClient : on retire celles que le modèle aurait écrites (sinon « Bonjour » en double)
+    reponse_client: String(p.reponse_client || "").replace(/<[^>]+>/g, "").slice(0, 6000).trim()
+      .replace(/^(?:bonjour|bonsoir|hello|madame,? monsieur)[^\n]{0,60}[,!.]?\s*\n+/i, "")
+      .replace(/\n+\s*(?:bien (?:cordialement|à vous)|cordialement|très cordialement|belle journée|bonne journée)[,.!]?\s*$/i, "").trim(),
     raison_technicien: p.raison_technicien ? String(p.raison_technicien).slice(0, 500) : null,
     confiance: ["haute", "moyenne", "basse"].includes(p.confiance) ? p.confiance : "basse",
     assistant_ecran: assistantPropre(p.assistant_ecran, procOk),

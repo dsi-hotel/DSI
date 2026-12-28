@@ -999,16 +999,22 @@ const app = {
         return pageHtml(action + " la demande", `<div class="ic">${url.pathname === "/valider" ? "\u2705" : "\u26D4"}</div><h1>${action} la demande ?</h1><p>Demande <span class="acc">${echapperHtml(v.reference)}</span> pour <b>${echapperHtml(v.hotel_name)}</b><br>${echapperHtml(v.titre)}</p><form method="POST" action="${url.pathname}?token=${encodeURIComponent(token)}"><button type="submit" style="background:${coul};color:#fff;border:0;border-radius:8px;padding:12px 26px;font-weight:600;font-size:15px;cursor:pointer">${action}</button></form>`, coul);
       }
 
+      if (v.status === "refused") {
+        return pageHtml("Demande refusée", `<div class="ic">\u26D4</div><h1>Demande déjà refusée</h1><p>La demande <span class="acc">${echapperHtml(v.reference)}</span> a été refusée : elle ne peut plus être validée. Une nouvelle demande doit être faite si besoin.</p>`, "#B03A2E");
+      }
       if (v.status === "validated") {
         return pageHtml("Déjà validée", `<div class="ic">\u2705</div><h1>Demande déjà validée</h1><p>La demande <span class="acc">${echapperHtml(v.reference)}</span> pour <b>${echapperHtml(v.hotel_name)}</b> a déjà été validée.</p>`, "#256029");
       }
 
       const ip = request.headers.get("CF-Connecting-IP") || "";
-      const upd = await fetch(`${env.SUPABASE_URL}/rest/v1/ticket_validations?token=eq.${encodeURIComponent(token)}`, {
+      // Sécurité (29/12/2026) : seule une demande encore en attente peut être validée (jamais une demande refusée)
+      const upd = await fetch(`${env.SUPABASE_URL}/rest/v1/ticket_validations?token=eq.${encodeURIComponent(token)}&or=(status.eq.pending,status.is.null)`, {
         method: "PATCH",
-        headers: sbJsonHeaders(env),
+        headers: { ...sbJsonHeaders(env), Prefer: "return=representation" },
         body: JSON.stringify({ status: "validated", validated_at: new Date().toISOString(), validated_ip: ip }),
       });
+      const updLignes = upd.ok ? await upd.json().catch(() => []) : [];
+      if (upd.ok && !(Array.isArray(updLignes) && updLignes.length)) return pageHtml("Déjà traitée", '<div class="ic">\u2139\uFE0F</div><h1>Demande déjà traitée</h1><p>Cette demande a déjà été validée ou refusée.</p>', "#5A6B85");
       if (!upd.ok) return pageHtml("Erreur", '<div class="ic">\u26A0\uFE0F</div><h1>Erreur</h1><p>La validation n\'a pas pu être enregistrée. Réessayez ou contactez DSI Hotel.</p>', "#B03A2E");
 
       const dateValid = new Date().toLocaleString("fr-FR");
@@ -2111,7 +2117,14 @@ Accéder aux projets : ${lienPortail}`;
           });
           if (!delHotelRes.ok) return json({ error: "Erreur suppression hôtel" }, 500);
 
+          // Sécurité (29/12/2026) : jamais un compte administrateur DSI Hotel, quelle que soit l'adresse envoyée
           for (const mail of [userEmail, standardEmail].filter(Boolean)) {
+            const cible = await trouverUserParEmail(env, mail).catch(() => null);
+            if (!cible) continue;
+            const pr = await fetch(`${env.SUPABASE_URL}/rest/v1/profiles?id=eq.${cible.id}&select=role,hotel_id`, { headers: sbHeaders(env) });
+            const prof = pr.ok ? ((await pr.json().catch(() => []))[0] || null) : null;
+            if (!prof || prof.role === "admin" || String(mail).toLowerCase() === SUPERADMIN_EMAIL) continue;
+            if (prof.hotel_id && String(prof.hotel_id) !== String(hotelId)) continue;
             await deleteAuthUserByEmail(env, mail);
           }
 

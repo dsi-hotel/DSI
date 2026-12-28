@@ -1613,6 +1613,8 @@ function expediteurExclu(env, ...valeurs) {
 }
 function horsPerimetre(env, t) {
   if (!t) return null;
+  // Sécurité (29/12/2026) : mail dont l'expéditeur n'a pas passé DMARC : jamais traité, par aucun chemin (cron compris)
+  if (String(t.category || "") === "Email non vérifié") return "expéditeur non vérifié (DMARC en échec)";
   const exp = expediteurExclu(env, t.contact_email, t.contact_name);
   if (exp) return "expéditeur automatique exclu (" + exp + ")";
   const cat = String(t.category || "").trim().toLowerCase();
@@ -3937,6 +3939,13 @@ async function routeSuggestion(env, request, url) {
     else {
       let ok = true, detail = "";
       try {
+        // Sécurité : une suggestion ne peut jamais AJOUTER l'autorisation d'un script (un script cité dans une procédure devient lançable par Oscar)
+        if (s.type === "modifier_procedure" || s.type === "nouvelle_procedure") {
+          const cles = ((await sbJson(env, "agent_scripts?select=cle").catch(() => [])) || []).map(x => x.cle).filter(Boolean);
+          const avant = String((p && p.contenu) || "");
+          const nouveaux = cles.filter(k => String(s.contenu_propose || "").includes(k) && !avant.includes(k));
+          if (nouveaux.length) throw new Error("la suggestion ajoute le(s) script(s) " + nouveaux.join(", ") + " : à valider par un technicien en modifiant la procédure à la main dans le portail");
+        }
         if (s.type === "modifier_procedure") {
           if (!p || !s.contenu_propose) throw new Error("procédure introuvable");
           if (s.procedure_maj_le && p.updated_at && new Date(p.updated_at).getTime() !== new Date(s.procedure_maj_le).getTime()) throw new Error("la procédure a été modifiée depuis cette suggestion : elle n'a PAS été changée (suggestion périmée)");

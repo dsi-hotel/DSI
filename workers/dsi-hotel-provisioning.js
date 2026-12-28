@@ -654,8 +654,13 @@ async function routeReprendre(env, body, admin) {
   if (!nomAffiche) return json({ error: "Nom affiché obligatoire." }, 400);
   if (body.motDePasse && !motDePasseFourni(body.motDePasse)) return json({ error: "Mot de passe transmis non conforme à la politique Microsoft." }, 400);
 
+  if (RE_COMPTE_PROTEGE_M365.test(ancien.split("@")[0])) return json({ error: "Compte réservé (administration / service) : reprise refusée." }, 400);
   const u = await trouverUtilisateur(env, tid, ancien);
   if (!u) return json({ error: "Aucun compte Microsoft 365 trouvé pour " + ancien + " dans le tenant de l'hôtel." }, 404);
+  // Sécurité (29/12/2026) : jamais un compte qui a un rôle d'administration dans le tenant (vérification obligatoire pour une reprise)
+  const rolesR = await graph(env, tid, "GET", `/users/${u.id}/memberOf/microsoft.graph.directoryRole?$select=displayName`);
+  if (!rolesR.ok) return json({ error: erreurPermission(rolesR, "Vérification des rôles du compte à reprendre") + " — reprise refusée par sécurité." }, 502);
+  if ((rolesR.data.value || []).length) return json({ error: "Ce compte a un rôle d'administration Microsoft 365 (" + rolesR.data.value.map(r => r.displayName).join(", ") + ") : reprise refusée." }, 400);
   const org = await lireOrganisation(env, tid);
   if (!org.domaines.some(d => d.nom === domaine)) return json({ error: "Le domaine « " + domaine + " » n'appartient pas au tenant de l'hôtel." }, 400);
   const upn = local + "@" + domaine;

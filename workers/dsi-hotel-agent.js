@@ -477,7 +477,10 @@ async function lireResultatsMulti(env, jetons, deviceParDefaut) {
  * - demande venant de l'hôtel : formulaire du portail, ou adresse dont le domaine est rattaché à CET hôtel ;
  * - au plus un déverrouillage automatique du même compte par 24 h (au-delà : technicien) ;
  * - les comptes à privilèges, désactivés, etc. sont refusés par le script lui-même. */
-const RE_COMPTE_AD = /^[A-Za-z0-9._-]{1,64}$/;
+// Identifiant Windows (sAMAccountName) : lettres, chiffres, . _ - et & (ex. « f&b »).
+const RE_COMPTE_AD = /^[A-Za-z0-9._&-]{1,64}$/;
+// Caractères sûrs sur une ligne de commande ; sinon le compte part en base64 (-CompteB64).
+const RE_COMPTE_SUR = /^[A-Za-z0-9._-]{1,64}$/;
 const RE_COMPTE_SENSIBLE = /admin|^adm[-_.]|^svc[-_.]|krbtgt|backup|veeam/i;
 async function controleDeverrouillageAd(env, t, compte) {
   if (!RE_COMPTE_AD.test(String(compte || "")) || RE_COMPTE_SENSIBLE.test(compte)) return "identifiant de compte absent, invalide ou sensible";
@@ -1263,7 +1266,7 @@ async function lancerScripts(env, orgId, deviceId, scripts, assistant, message, 
     if (s.parametre_compte) {
       const c = String(opt.compteAd || "");
       if (!RE_COMPTE_AD.test(c) || RE_COMPTE_SENSIBLE.test(c)) { lances.push({ cle: s.cle, ok: false, erreur: "compte AD absent ou refusé" }); continue; }
-      extra += " -Compte " + c;
+      extra += RE_COMPTE_SUR.test(c) ? " -Compte " + c : " -CompteB64 " + bytesToB64(new TextEncoder().encode(c));
     }
     if (s.parametre_message) {
       if (!message) { lances.push({ cle: s.cle, ok: false, erreur: "message à afficher manquant" }); continue; }

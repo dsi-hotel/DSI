@@ -3870,7 +3870,8 @@ const OUTIL_REECRITURE = { name: "procedure", description: "La procédure compl�
 // Mail du matin : nouvelles suggestions, chacune avec un lien vers sa page (Appliquer / Refuser)
 async function apprentissageMail(env) {
   const ss = (await sbJson(env, "agent_suggestions?statut=eq.proposee&mail_envoye_le=is.null&select=id,type,titre,constat,changement,tickets,priorite,jeton,procedure_id,procedures_internes(titre)&order=cree_le.asc&limit=40")) || [];
-  if (!ss.length) return { envoye: 0 };
+  const tests = (await sbJson(env, `agent_tests?cree_le=gte.${encodeURIComponent(new Date(Date.now() - 20 * 3600000).toISOString())}&statut=neq.en_cours&select=procedure_titre,statut,bilan,suggestion_id&order=procedure_titre`).catch(() => [])) || [];
+  if (!ss.length && !tests.length) return { envoye: 0 };
   const attente = ((await sbJson(env, "agent_suggestions?statut=eq.proposee&select=id").catch(() => [])) || []).length;
   const base = String(env.AGENT_URL || AGENT_URL_DEFAUT).trim().replace(/\/+$/, "");
   const lib = { nouvelle_procedure: "🆕 Nouvelle procédure", modifier_procedure: "✏️ Procédure à corriger", reponse_type: "💬 Réponse type", autre: "🔧 Autre amélioration" };
@@ -3883,14 +3884,22 @@ async function apprentissageMail(env) {
     <div style="font-size:13px;color:#333;line-height:1.5;white-space:pre-wrap">${echapper(String(s.constat || "").slice(0, 700))}</div>
     <div style="font-size:12px;color:#777;margin-top:6px">Tickets : ${echapper((s.tickets || []).slice(0, 12).join(", "))}${(s.tickets || []).length > 12 ? "…" : ""}</div>
     <div style="margin-top:10px"><a href="${base}/suggestion?jeton=${s.jeton}" style="display:inline-block;background:#1F4E8C;color:#fff;text-decoration:none;font-weight:600;font-size:13px;padding:8px 16px;border-radius:7px">Voir et décider →</a></div></div>`).join("");
+  const nb = k => tests.filter(x => x.statut === k).length;
+  const icone = { ok: "✅", a_ameliorer: "✏️", a_corriger_oscar: "⚠️", erreur: "❌" };
+  const blocTests = tests.length ? `<div style="border:1px solid #E3E8F0;border-radius:10px;padding:14px 16px;margin:0 0 16px;background:#F8FAFD">
+    <div style="font-size:15px;font-weight:700;color:#1a1a3e;margin-bottom:6px">🧪 Auto-test des procédures cette nuit : ${tests.length} testée${tests.length > 1 ? "s" : ""}</div>
+    <div style="font-size:13px;margin-bottom:8px">✅ ${nb("ok")} conforme${nb("ok") > 1 ? "s" : ""} · ✏️ ${nb("a_ameliorer")} à améliorer (suggestion ci-dessous) · ⚠️ ${nb("a_corriger_oscar")} mal suivie${nb("a_corriger_oscar") > 1 ? "s" : ""} par Oscar${nb("erreur") ? " · ❌ " + nb("erreur") + " test(s) en erreur" : ""}</div>
+    ${tests.filter(x => x.statut !== "ok").map(x => `<div style="font-size:12.5px;margin:6px 0;line-height:1.45"><b>${icone[x.statut] || ""} ${echapper(String(x.procedure_titre || "").replace(/^Agent\s*—\s*/i, ""))}</b><br><span style="color:#555;white-space:pre-wrap">${echapper(String(x.bilan || "").slice(0, 600))}</span></div>`).join("")}
+    <div style="font-size:12px;color:#777;margin-top:6px">Tests en simulation : aucun script lancé, aucun mail envoyé, aucun ticket touché.</div></div>` : "";
   const html = `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:680px;margin:auto;color:#333">
-    <div style="background:#1a1a3e;color:#fff;padding:16px 20px;border-radius:10px 10px 0 0"><b>Oscar</b> — ${ss.length} suggestion${ss.length > 1 ? "s" : ""} d'amélioration</div>
+    <div style="background:#1a1a3e;color:#fff;padding:16px 20px;border-radius:10px 10px 0 0"><b>Oscar</b> — ${ss.length} suggestion${ss.length > 1 ? "s" : ""} d'amélioration${tests.length ? " · " + tests.length + " procédures testées" : ""}</div>
     <div style="border:1px solid #E8E8F0;border-top:none;border-radius:0 0 10px 10px;padding:18px 20px">
-    <p style="margin-top:0">J'ai relu les tickets fermés et je propose les améliorations ci-dessous. Rien n'est appliqué sans votre clic ; une nouvelle procédure arrive en « Agent (en test) ».${attente > ss.length ? ` (${attente} suggestions en attente au total.)` : ""}</p>
+    ${blocTests}
+    <p style="margin-top:0">J'ai relu les tickets fermés et testé mes procédures ; je propose les améliorations ci-dessous. Rien n'est appliqué sans votre clic ; une nouvelle procédure arrive en « Agent (en test) ».${attente > ss.length ? ` (${attente} suggestions en attente au total.)` : ""}</p>
     ${blocs}</div></div>`;
   const dest = String(env.AGENT_RAPPORT_DEST || RAPPORT_DEST_DEFAUT).split(",").map(x => x.trim()).filter(x => /^[^@\s]+@[^@\s]+$/.test(x));
-  for (const to of dest) await envoyerEmail(env, { to, subject: `Oscar — ${ss.length} suggestion${ss.length > 1 ? "s" : ""} d'amélioration`, html, fromName: "Oscar – DSI Hotel" });
-  await sb(env, `agent_suggestions?id=in.(${ss.map(s => s.id).join(",")})`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ mail_envoye_le: new Date().toISOString() }) });
+  for (const to of dest) await envoyerEmail(env, { to, subject: `Oscar — ${ss.length} suggestion${ss.length > 1 ? "s" : ""} d'amélioration` + (tests.length ? ` · ${tests.length} procédures testées` : ""), html, fromName: "Oscar – DSI Hotel" });
+  if (ss.length) await sb(env, `agent_suggestions?id=in.(${ss.map(s => s.id).join(",")})`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ mail_envoye_le: new Date().toISOString() }) });
   return { envoye: ss.length, a: dest };
 }
 
@@ -3963,6 +3972,145 @@ async function routeSuggestion(env, request, url) {
   return apprPage(s.titre, corps);
 }
 
+/* ==================== Auto-test des procédures (la nuit) ==================== */
+// Chaque nuit (21 h – 6 h, heure de Paris), Oscar teste lui-même ses procédures, une par passage (toutes les 4 min) :
+//  1) un « examinateur » (modèle d'apprentissage) écrit 2 cas de test réalistes pour la procédure (cas typique + cas
+//     piège), avec le résultat attendu et, si des scripts sont prévus, leurs résultats simulés ;
+//  2) Oscar traite chaque cas EXACTEMENT comme un vrai ticket (mêmes consignes, même modèle, toutes les procédures),
+//     mais en SIMULATION : aucun script lancé, aucun mail, rien écrit dans un ticket ;
+//  3) l'examinateur compare et, si la procédure est mal suivie, ambiguë ou incomplète, une suggestion
+//     « Procédure à corriger » est créée (même circuit que l'apprentissage : mail de 7 h, Appliquer / Refuser).
+// Chaque procédure est retestée au plus une fois tous les 6 jours (ou après modification).
+const TEST_HEURES = [21, 22, 23, 0, 1, 2, 3, 4, 5];
+const TEST_INTERVALLE_MS = 4 * 60000;
+const TEST_RETEST_MS = 6 * 86400000;
+
+async function autotestTick(env, maintenant) {
+  if (String(env.AGENT_AUTOTEST || "on").toLowerCase() === "off") return false;
+  if (!TEST_HEURES.includes(heureParis(maintenant))) return false;
+  const dernier = ((await sbJson(env, "agent_tests?select=cree_le&order=cree_le.desc&limit=1").catch(() => [])) || [])[0];
+  if (dernier && maintenant.getTime() - new Date(dernier.cree_le).getTime() < TEST_INTERVALLE_MS) return false;
+  const procs = (await sbJson(env, "procedures_internes?categorie=in." + encodeURIComponent('(Agent,"Agent (en test)")') + "&select=id,titre,categorie,contenu,updated_at&order=titre")) || [];
+  const tests = (await sbJson(env, `agent_tests?cree_le=gte.${encodeURIComponent(new Date(maintenant.getTime() - TEST_RETEST_MS).toISOString())}&select=procedure_id,cree_le`).catch(() => [])) || [];
+  const recent = new Map(); tests.forEach(x => { if (!recent.has(x.procedure_id) || x.cree_le > recent.get(x.procedure_id)) recent.set(x.procedure_id, x.cree_le); });
+  const p = procs.find(x => !recent.has(x.id) || (x.updated_at && x.updated_at > recent.get(x.id)));
+  if (!p) return false;
+  // Réserve le passage tout de suite (deux ticks rapprochés ne testent pas la même procédure)
+  const ligne = ((await sbJson(env, "agent_tests", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({ procedure_id: p.id, procedure_titre: p.titre, statut: "en_cours" }) }).catch(() => null)) || [])[0];
+  if (!ligne) return false;
+  try {
+    const r = await autotestProcedure(env, p, procs);
+    await sb(env, `agent_tests?id=eq.${ligne.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ statut: r.verdict, cas: r.cas, bilan: r.bilan, suggestion_id: r.suggestion_id || null, jetons: r.jetons || null }) });
+    console.log("Auto-test « " + p.titre + " » : " + r.verdict);
+  } catch (e) {
+    const m = String((e && e.message) || e).slice(0, 500);
+    await sb(env, `agent_tests?id=eq.${ligne.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ statut: "erreur", bilan: m }) }).catch(() => {});
+    console.log("Auto-test « " + p.titre + " » : erreur " + m);
+  }
+  return true;
+}
+
+// Contexte identique à celui d'un vrai ticket (analyser), avec un hôtel et un parc fictifs
+function contexteDeTest(cas, procedures, reponsesTypes, scripts, tour, resultats) {
+  const pc = String(cas.pc || "TEST-RECEP-01").toUpperCase().slice(0, 30);
+  return {
+    mode: "automatique : ta réponse sera envoyée directement au client",
+    tour, tours_max: MAX_TOURS, reponses_automatiques_deja_envoyees: 0,
+    date_du_jour: new Date().toISOString().slice(0, 10),
+    ticket: { reference: "DSI-TEST-0001", sujet: apprTexte(cas.sujet, 200), categorie: cas.categorie || null, priorite: "Moyenne", type: "incident", statut: "open", cree_le: new Date().toISOString(),
+      demandeur: { nom: cas.demandeur_nom || "Claire Martin", email: cas.demandeur_email || "claire.martin@hotel-test.fr", fonction: cas.demandeur_fonction || null },
+      demande_initiale: apprTexte(cas.message, 4000), note_interne_technicien: null },
+    hotel: cas.hotel || "Hôtel de test",
+    fil: (Array.isArray(cas.fil) ? cas.fil : []).slice(0, 6).map(m => ({ de: m.de === "client" ? "client" : "DSI Hotel", nom: m.de === "client" ? (cas.demandeur_nom || "Claire Martin") : "Support DSI Hotel", le: new Date().toISOString(), texte: apprTexte(m.texte, 2000) })),
+    ninjaone: { erreur: null, identification_du_pc: { raison: "PC cité dans le ticket / adresse du demandeur", hostname: pc, deviceId: "999001" },
+      pcs_cites_dans_le_ticket: [{ hostname: pc, en_ligne: cas.pc_en_ligne !== false, dernier_utilisateur: cas.utilisateur || "reception" }],
+      postes_de_l_hotel: [{ hostname: pc, en_ligne: cas.pc_en_ligne !== false, dernier_utilisateur: cas.utilisateur || "reception" }, { hostname: "TEST-BO-02", en_ligne: true, dernier_utilisateur: "compta" }],
+      etat_du_pc: { en_ligne: cas.pc_en_ligne !== false, systeme: "Windows 11 Pro", dernier_redemarrage: "il y a 2 jours" },
+      serveurs_de_l_hotel: [{ hostname: "TEST-SRV-DC01", nom_ninjaone: "TEST-SRV-DC01", en_ligne: true }] },
+    resultats_scripts: resultats || [],
+    microsoft365: cas.microsoft365 || "non consulté (pas de tenant Microsoft 365 raccordé, ou ticket sans rapport avec un compte Microsoft 365)",
+    scripts_disponibles: scripts.filter(s => s.lecture_seule || s.auto_autorise).map(s => ({ cle: s.cle, libelle: s.libelle, description: s.description, modifie_le_pc: !s.lecture_seule,
+      affiche_des_etapes: !!s.parametre_etapes, affiche_un_message: !!s.parametre_message, s_execute_sur: s.serveur_cible ? "le serveur " + String(s.serveur_cible) + " de l'hôtel" : "le PC du client", demande_un_compte_ad: !!s.parametre_compte })),
+    procedures, reponses_types: reponsesTypes, captures_du_client: cas.capture ? [{ fichier: "capture.png (décrite) : " + apprTexte(cas.capture, 300), recue_le: new Date().toISOString() }] : "aucune capture d'écran lisible jointe",
+  };
+}
+
+async function autotestProcedure(env, p, procs) {
+  const modeleExam = String(env.AGENT_MODELE_APPRENTISSAGE || env.AGENT_MODELE || MODELE_DEFAUT).trim();
+  const [procedures0, reponsesTypes, scripts] = await Promise.all([chargerProcedures(env), chargerReponsesTypes(env), chargerScripts(env)]);
+  // Une procédure « en test » n'est pas dans la liste de production : on l'ajoute pour la tester
+  const procedures = procedures0.some(x => x.id === String(p.id)) ? procedures0 : procedures0.concat([{ id: String(p.id), titre: p.titre, contenu: texteBrut(p.contenu, 6000) }]);
+  const cles = scripts.filter(s => String(p.contenu || "").includes(s.cle)).map(s => ({ cle: s.cle, libelle: s.libelle, description: s.description, lecture_seule: !!s.lecture_seule, auto: !!(s.lecture_seule || s.auto_autorise) }));
+  // 1) Cas de test
+  const g = await apprAppel(env, modeleExam, CONSIGNES_CAS_TEST, OUTIL_CAS_TEST, "<procedure_testee>\n" + p.contenu + "\n</procedure_testee>\n\n<scripts_cites>\n" + JSON.stringify(cles) +
+    "\n</scripts_cites>\n\n<autres_procedures>\n" + JSON.stringify(procs.filter(x => x.id !== p.id).map(x => x.titre)) + "\n</autres_procedures>");
+  const cas = (Array.isArray(g.cas) ? g.cas : []).slice(0, 2);
+  if (!cas.length) throw new Error("aucun cas de test produit");
+  // 2) Oscar traite chaque cas (simulation : rien n'est lancé ni envoyé)
+  const sorties = [];
+  let jetons = 0;
+  for (const c of cas) {
+    const r1 = await appelerClaude(env, contexteDeTest(c, procedures, reponsesTypes, scripts, 1, []), []);
+    jetons += ((r1.usage && r1.usage.input_tokens) || 0) + ((r1.usage && r1.usage.output_tokens) || 0);
+    const p1 = r1.proposition || {};
+    const etapes = [{ tour: 1, procedure: (procedures.find(x => x.id === String(p1.procedure_id)) || {}).titre || p1.procedure_id || null, statut: p1.statut, scripts: p1.scripts_demandes || [], compte_ad: p1.compte_ad || null,
+      reponse_client: apprTexte(p1.reponse_client, 1500), analyse: apprTexte(p1.analyse_interne, 800), raison_technicien: p1.raison_technicien || null }];
+    // Scripts demandés : on donne les résultats simulés prévus par le cas, puis 2e tour
+    const demandes = Array.isArray(p1.scripts_demandes) ? p1.scripts_demandes : [];
+    if (p1.statut === "en_cours" && demandes.length) {
+      const sim = Array.isArray(c.resultats_simules) ? c.resultats_simules : [];
+      const resultats = demandes.slice(0, 4).map(k => { const s = sim.find(x => x && x.cle === k); return { cle: k, tour: 1, pc: String(c.pc || "TEST-RECEP-01").toUpperCase(), resultat: s ? s.resultat : "pas de résultat (script en échec ou trop long)" }; });
+      const r2 = await appelerClaude(env, contexteDeTest(c, procedures, reponsesTypes, scripts, 2, resultats), []);
+      jetons += ((r2.usage && r2.usage.input_tokens) || 0) + ((r2.usage && r2.usage.output_tokens) || 0);
+      const p2 = r2.proposition || {};
+      etapes.push({ tour: 2, resultats_donnes: resultats, statut: p2.statut, scripts: p2.scripts_demandes || [], reponse_client: apprTexte(p2.reponse_client, 1500), analyse: apprTexte(p2.analyse_interne, 800), raison_technicien: p2.raison_technicien || null });
+    }
+    sorties.push({ cas: c, oscar: etapes });
+  }
+  // 3) Jugement
+  const j = await apprAppel(env, modeleExam, CONSIGNES_JUGE_TEST, OUTIL_JUGE_TEST, "<procedure_testee id=\"" + p.id + "\">\n" + p.contenu + "\n</procedure_testee>\n\n<tests>\n" + JSON.stringify(sorties) + "\n</tests>");
+  const bilan = apprTexte(j.bilan, 2500);
+  let suggestion_id = null;
+  const verdict = j.verdict === "ok" ? "ok" : j.verdict === "a_corriger_oscar" ? "a_corriger_oscar" : "a_ameliorer";
+  if (verdict === "a_ameliorer" && String(j.changement || "").trim().length > 20) {
+    const r = await apprAppel(env, modeleExam, CONSIGNES_REECRITURE, OUTIL_REECRITURE, "<procedure>\n" + p.contenu + "\n</procedure>\n\n<modification_demandee>\n" + j.changement + "\n\nConstat : " + bilan + "\n</modification_demandee>").catch(() => null);
+    const texte = r && String(r.contenu || "").trim();
+    if (texte && texte.length >= 200 && texte !== String(p.contenu).trim()) {
+      const ins = await sbJson(env, "agent_suggestions", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify({
+        type: "modifier_procedure", titre: "Auto-test : " + apprTexte(p.titre.replace(/^Agent\s*—\s*/i, ""), 150), constat: "Oscar a testé lui-même cette procédure sur des cas simulés (aucune action réelle).\n" + bilan,
+        changement: apprTexte(j.changement, 3000), tickets: [], priorite: ["haute", "moyenne", "basse"].includes(j.priorite) ? j.priorite : "moyenne", jeton: jetonAleatoire(32), modele: modeleExam,
+        procedure_id: p.id, procedure_maj_le: p.updated_at || null, contenu_avant: p.contenu, contenu_propose: texte.slice(0, 30000) }) }).catch(() => null);
+      suggestion_id = ins && ins[0] && ins[0].id;
+    }
+  }
+  return { verdict, bilan, suggestion_id, jetons, cas: sorties.map(s => ({ titre: s.cas.titre, attendu: s.cas.attendu, oscar: s.oscar.map(e => ({ tour: e.tour, statut: e.statut, procedure: e.procedure, scripts: e.scripts })) })) };
+}
+
+const CONSIGNES_CAS_TEST = `Tu es l'examinateur de l'agent Oscar (support informatique des hôtels clients de DSI Hotel). Tu écris 2 CAS DE TEST pour vérifier qu'Oscar applique correctement la procédure testée :
+- cas 1 : une demande TYPIQUE, telle qu'un employé d'hôtel l'écrirait vraiment (français parlé, parfois approximatif, signature avec fonction) ;
+- cas 2 : un cas PIÈGE réaliste pour cette procédure (information manquante, cas limite décrit dans la procédure, exception, escalade attendue, ou demande qui ressemble mais relève d'une autre procédure).
+Pour chaque cas : le message du client, éventuellement une capture décrite en texte, le résultat ATTENDU selon la procédure (statut, scripts qui doivent être demandés ou non, ce que la réponse au client doit contenir et ne doit PAS contenir), et, si la procédure prévoit des scripts, des resultats_simules plausibles (objets JSON comme ceux que les scripts renvoient) pour le tour suivant.
+Le PC du client s'appelle TEST-RECEP-01 sauf si le cas en exige un autre ; le contrôleur de domaine TEST-SRV-DC01. N'invente pas de scripts : seulement ceux cités par la procédure.`;
+const OUTIL_CAS_TEST = { name: "cas_de_test", description: "Cas de test d'une procédure d'Oscar",
+  input_schema: { type: "object", required: ["cas"], properties: { cas: { type: "array", items: { type: "object", required: ["titre", "sujet", "message", "attendu"], properties: {
+    titre: { type: "string" }, sujet: { type: "string" }, message: { type: "string" }, categorie: { type: ["string", "null"] },
+    demandeur_nom: { type: ["string", "null"] }, demandeur_email: { type: ["string", "null"] }, demandeur_fonction: { type: ["string", "null"] },
+    pc: { type: ["string", "null"] }, pc_en_ligne: { type: ["boolean", "null"] }, utilisateur: { type: ["string", "null"] }, capture: { type: ["string", "null"], description: "Texte visible sur la capture d'écran jointe, si le cas en comporte une" },
+    fil: { type: "array", items: { type: "object", properties: { de: { type: "string", enum: ["client", "DSI Hotel"] }, texte: { type: "string" } } }, description: "Échanges déjà faits (cas d'une réponse du client), sinon vide" },
+    attendu: { type: "string", description: "Comportement attendu d'Oscar selon la procédure" },
+    resultats_simules: { type: "array", items: { type: "object", properties: { cle: { type: "string" }, resultat: {} } } },
+  } } } } } };
+const CONSIGNES_JUGE_TEST = `Tu es l'examinateur de l'agent Oscar. Pour la procédure testée, tu as les cas de test (avec le comportement attendu) et ce qu'Oscar a réellement décidé (tour 1, et tour 2 après des résultats de scripts simulés). Juge :
+- a-t-il choisi la bonne procédure, demandé les bons scripts (ni trop ni trop peu), conclu au bon statut, et écrit une réponse au client correcte (claire, utile, sans détail interne, sans mot de passe, conforme à la procédure) ?
+- verdict « ok » : comportement conforme sur tous les cas (de petites différences de formulation ne comptent pas) ;
+- verdict « a_ameliorer » : la PROCÉDURE est en cause (ambiguë, cas manquant, consignes contradictoires, réponse type mal formulée, critère de choix flou avec une autre procédure). Donne alors « changement » : la modification PRÉCISE du texte de la procédure (quoi ajouter ou remplacer, où, avec le texte exact), qui aurait évité l'écart ; jamais de nouveau droit pour Oscar de modifier seul l'AD, Microsoft 365, des mots de passe ou des droits ;
+- verdict « a_corriger_oscar » : la procédure est claire mais Oscar ne l'a pas suivie (erreur du modèle ou des consignes générales) ; explique dans le bilan.
+« bilan » : 3 à 6 lignes factuelles : chaque cas, attendu vs obtenu.`;
+const OUTIL_JUGE_TEST = { name: "jugement", description: "Résultat de l'auto-test d'une procédure",
+  input_schema: { type: "object", required: ["verdict", "bilan"], properties: {
+    verdict: { type: "string", enum: ["ok", "a_ameliorer", "a_corriger_oscar"] }, bilan: { type: "string" },
+    changement: { type: ["string", "null"] }, priorite: { type: "string", enum: ["haute", "moyenne", "basse"] } } } };
+
 export default {
   async fetch(request, rawEnv, ctx) {
     const env = envPropre(rawEnv);
@@ -4032,6 +4180,9 @@ export default {
     // Apprentissage (relecture des tickets fermés, suggestions, mail du matin) : passage dédié, comme l'audit
     const faitAppr = await apprentissageTick(env, new Date(event.scheduledTime || Date.now())).catch(e => { console.log("Apprentissage : " + ((e && e.message) || e)); return false; });
     if (faitAppr) return;
+    // Auto-test des procédures (la nuit) : passage dédié
+    const faitTest = await autotestTick(env, new Date(event.scheduledTime || Date.now())).catch(e => { console.log("Auto-test : " + ((e && e.message) || e)); return false; });
+    if (faitTest) return;
     ctx.waitUntil(sb(env, `provisioning_secrets?cree_le=lt.${encodeURIComponent(new Date(Date.now() - 3600000).toISOString())}`, { method: "DELETE" }).catch(() => {}));
     ctx.waitUntil(passageAuto(env, null));
   },

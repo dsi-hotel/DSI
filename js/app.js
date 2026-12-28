@@ -3571,13 +3571,14 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
         if (decide.mode === "reprise" && m && Array.isArray(m.etapes)) m.etapes.filter(e => !e.ok).forEach((e, i) => lignes.push(note("✗ " + e.etape + (e.detail ? " — " + e.detail : ""), "#C53030", "white", "me" + i)));
         lignes.push(note(fiche.client_prevenu ? "✉️ Oscar a répondu au demandeur." : "Oscar répondra au demandeur quand tout sera revenu.", "#5A6B85", "#EEF2F8", "c"));
       }
-      if (decide.mode === "mdp" && ["terminee", "partielle", "refusee"].includes(fiche.statut)) lignes.push(React.createElement('div', { key: "nv", style: { display: "flex", justifyContent: "flex-end" } },
-        React.createElement('button', { disabled: provBusy, style: petitBtn, onClick: async () => {
+      if (decide.mode === "mdp" && ["terminee", "partielle", "refusee"].includes(fiche.statut)) lignes.unshift(React.createElement('div', { key: "nv", style: { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", background: "#FFF7E6", border: "1px solid #F0B429", borderRadius: 8, padding: "10px 12px", marginBottom: 10 } },
+        React.createElement('span', { style: { flex: "1 1 260px", fontSize: 12.5, color: "#7A5A00", lineHeight: 1.5 } }, React.createElement('b', null, "Le client demande autre chose sur ce compte ?"), " Changer le nom affiché de la session ou refaire le mot de passe, sans nouveau ticket."),
+        React.createElement('button', { disabled: provBusy, style: { padding: "9px 16px", background: "#1F4E8C", border: "none", color: "white", borderRadius: 7, fontSize: 12.5, fontWeight: 700, cursor: provBusy ? "default" : "pointer", whiteSpace: "nowrap" }, onClick: async () => {
           if (!confirm("Ouvrir une nouvelle modification sur ce compte (ex. changer le nom affiché demandé ensuite par le client) ?\n\nRien n'est modifié tant que vous n'avez pas cliqué sur « Oui ».")) return;
           setProvBusy(true);
           try { await callOscarProv("/provisioning/valider", { ticketId: t.id, choix: "nouvelle" }); setAdForm(null); chargerFicheAd(t.id); }
           catch (e) { alert("Impossible : " + (e.message || e)); } finally { setProvBusy(false); }
-        } }, "↻ Nouvelle modification (nom affiché, mot de passe)")));
+        } }, "✏️ Nouvelle modification")));
       return boite(...lignes);
     }
 

@@ -733,6 +733,60 @@ async function routeReprendre(env, body, admin) {
   return json({ success: true, statut, upn, motDePasse, synchro, etapes, avertissement: errJournal ? "Journal non enregistré (" + errJournal + ")." : null });
 }
 
+// ---------------------------------------------------------------------------
+// Réinitialisation du mot de passe d'une boîte Microsoft 365 (formulaire « Modification Compte et Password »
+// avec « Mot de passe de la messagerie », ou demande par mail préparée par Oscar). Au « Oui » d'un technicien (MFA),
+// après la validation RH / direction. Jamais un compte synchronisé (le mot de passe vient de l'AD), jamais un administrateur.
+// ---------------------------------------------------------------------------
+const RE_COMPTE_PROTEGE_M365 = /(^|[._-])(admin|adm|administrateur|administrator|svc|sync|backup|veeam|sophos|ninja|dsi)([._-]|$)/i;
+async function routeMdpM365(env, body, admin) {
+  if (admin.aal !== "aal2") return json({ error: "Double authentification requise pour changer un mot de passe." }, 403);
+  const ctx = await contexteTicket(env, body.ticketId);
+  const { ticket, form, tenant, validation } = ctx;
+  const actions = Array.isArray(form.actions) ? form.actions.map(String) : [];
+  if (!(form.template === "modifmail" && actions.some(a => /mot de passe de la messagerie/i.test(a)))) return json({ error: "Ce ticket n'est pas une demande de mot de passe de messagerie (« Modification Compte et Password »)." }, 400);
+  const valide = validation && validation.status === "validated";
+  if (!valide && !(form.prepare_par_oscar === true && body.rhConfirme === true)) return json({ error: form.prepare_par_oscar ? "Cochez « Validation RH / direction reçue »." : "La demande n'est pas encore validée par le RH / la direction." }, 400);
+  if (!tenant) return json({ error: "Aucun tenant Microsoft 365 n'est rattaché à cet établissement (ou DSI Hotel n'en est pas administrateur) : changement à faire à la main ou par le support du groupe." }, 409);
+  if (!tenant.provisioning_actif) return json({ error: "Les modifications de comptes ne sont pas activées pour cet établissement (Pilotage → Sécurité Microsoft → Établissements)." }, 409);
+  const tid = tenant.tenant_id;
+  const adresse = String(body.adresse || "").toLowerCase().trim();
+  if (!/^[a-z0-9._%+'-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(adresse)) return json({ error: "Adresse de la boîte invalide." }, 400);
+  if (RE_COMPTE_PROTEGE_M365.test(adresse.split("@")[0])) return json({ error: "Compte réservé (administration / service) : changement refusé." }, 400);
+  const deja = await sbGet(env, `m365_provisionings?ticket_id=eq.${encodeURIComponent(ticket.id)}&upn=eq.${encodeURIComponent(adresse)}&statut=in.(ok,partiel)&select=cree_le&order=cree_le.desc&limit=1`);
+  if (Array.isArray(deja.data) && deja.data[0] && Date.now() - new Date(deja.data[0].cree_le).getTime() < 10 * 60000) return json({ error: "Le mot de passe de cette boîte vient déjà d'être changé sur ce ticket." }, 409);
+
+  const u = await trouverUtilisateur(env, tid, adresse);
+  if (!u) return json({ error: "Aucun compte Microsoft 365 « " + adresse + " » dans le tenant de l'hôtel." }, 404);
+  if (u.onPremisesSyncEnabled) return json({ error: "Ce compte est synchronisé avec l'Active Directory : son mot de passe se change dans l'AD (réinitialisez la session Windows dans la carte « Session Windows »)." }, 409);
+  // Jamais un compte qui a un rôle d'administration dans le tenant
+  const roles = await graph(env, tid, "GET", `/users/${u.id}/memberOf/microsoft.graph.directoryRole?$select=displayName`);
+  // (si la lecture des rôles n'est pas permise, Microsoft refuse de toute façon de changer le mot de passe d'un administrateur avec ces permissions)
+  if (roles.ok && (roles.data.value || []).length) return json({ error: "Ce compte a un rôle d'administration Microsoft 365 (" + roles.data.value.map(r => r.displayName).join(", ") + ") : changement refusé." }, 400);
+
+  const etapes = [];
+  const motDePasse = motDePasseFourni(body.motDePasse) || genererMotDePasse();
+  const pw = await graph(env, tid, "PATCH", `/users/${u.id}`, { passwordProfile: { password: motDePasse, forceChangePasswordNextSignIn: body.changerALaConnexion !== false } });
+  if (!pw.ok) return json({ error: erreurPermission(pw, "Changement du mot de passe") + " — l'application doit avoir la permission User-PasswordProfile.ReadWrite.All (ou User.ReadWrite.All) dans ce tenant." }, 502);
+  etapes.push({ etape: "Nouveau mot de passe provisoire" + (body.changerALaConnexion !== false ? " (à changer à la première connexion)" : ""), ok: true });
+  if (body.deconnecter !== false) {
+    const rv = await graph(env, tid, "POST", `/users/${u.id}/revokeSignInSessions`);
+    etapes.push({ etape: "Sessions ouvertes déconnectées (téléphones, Outlook, webmail)", ok: rv.ok, detail: rv.ok ? "" : erreurPermission(rv, "Déconnexion des sessions") });
+  }
+  const statut = etapes.every(e => e.ok) ? "ok" : "partiel";
+  await sbInsert(env, "m365_provisionings", {
+    ticket_id: String(ticket.id), reference: ticket.reference || null, hotel_id: ticket.hotel_id ? String(ticket.hotel_id) : null,
+    tenant_id: tid, upn: u.userPrincipalName || adresse, user_id_entra: u.id, licence: null, groupes: [], mfa_tel: null,
+    statut, details: { mode: "mdp", adresse, nom: u.displayName, etapes, motDePasseCommun: !!motDePasseFourni(body.motDePasse) }, cree_par: admin.nom,
+  });
+  const quand = new Date().toLocaleString("fr-FR", { timeZone: "Europe/Paris" });
+  const lignes = [(statut === "ok" ? "✅" : "⚠️") + " MOT DE PASSE MICROSOFT 365 CHANGÉ", "Boîte : " + (u.displayName || "") + " (" + (u.userPrincipalName || adresse) + ")"];
+  etapes.forEach(e => lignes.push((e.ok ? "✓ " : "✗ ") + e.etape + (e.ok || !e.detail ? "" : " — " + e.detail)));
+  lignes.push("Par " + admin.nom + " le " + quand + ".");
+  await sbInsert(env, "ticket_messages", { ticket_id: ticket.id, sender_role: "admin", sender_name: "Mot de passe Microsoft 365", body: lignes.join("\n") });
+  return json({ success: true, statut, upn: u.userPrincipalName || adresse, nom: u.displayName || "", motDePasse, etapes });
+}
+
 const app = {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -750,6 +804,7 @@ const app = {
       if (url.pathname === "/provisioning/verifier") return await routeVerifier(env, body);
       if (url.pathname === "/provisioning/creer") return await routeCreer(env, body, admin);
       if (url.pathname === "/provisioning/reprendre") return await routeReprendre(env, body, admin);
+      if (url.pathname === "/provisioning/mdp-m365") return await routeMdpM365(env, body, admin);
       return json({ error: "Route inconnue" }, 404);
     } catch (e) {
       return json({ error: String((e && e.message) || e) }, 500);

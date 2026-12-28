@@ -703,11 +703,13 @@ const OUTIL_PROPOSITION = {
           ancien_nom_complet: { type: ["string", "null"] }, ancien_identifiant: { type: ["string", "null"], description: "Identifiant Windows de l'ancien collaborateur s'il est connu (ex. compte de session du PC cité, monique.msika)" }, ancien_mail: { type: ["string", "null"] },
           nouveau_prenom: { type: ["string", "null"] }, nouveau_nom: { type: ["string", "null"] }, nouveau_poste: { type: ["string", "null"] }, nouveau_mail: { type: ["string", "null"] },
         } },
-      session_windows: { type: ["object", "null"], description: "Uniquement avec la procédure « Mot de passe Windows » quand la demande, reçue PAR MAIL, est de RÉINITIALISER le mot de passe d'une session Windows et / ou de CHANGER LE NOM AFFICHÉ d'une session (sinon null). Le Worker prépare alors la fiche « Session Windows » (lecture seule de l'AD), qu'un technicien valide d'un « Oui ».",
+      session_windows: { type: ["object", "null"], description: "Uniquement avec la procédure « Mot de passe Windows » ou la procédure « Demande de compte, d'adresse mail ou de mot de passe Microsoft 365 par mail », quand la demande, reçue PAR MAIL, est de RÉINITIALISER le mot de passe d'une session Windows, de CHANGER LE NOM AFFICHÉ d'une session et / ou de CHANGER LE MOT DE PASSE D'UNE BOÎTE MAIL Microsoft 365 (sinon null). Le Worker prépare alors la fiche « Session Windows / Microsoft 365 », qu'un technicien valide d'un « Oui ».",
         properties: {
           compte: { type: ["string", "null"], description: "Identifiant Windows ou nom de la session tel qu'écrit (ex. carole.aykanat, HOTEL\\maxence.glas, MDH, reception, Bordeaux Housekeeping), ou le dernier utilisateur du PC cité s'il correspond" },
           nom_collaborateur: { type: ["string", "null"], description: "Nom et prénom de l'utilisateur de la session, ou nom de la session partagée" },
-          reinitialiser_mot_de_passe: { type: "boolean" },
+          reinitialiser_mot_de_passe: { type: "boolean", description: "Mot de passe de la SESSION WINDOWS (false si la demande ne concerne que la boîte mail)" },
+          mot_de_passe_messagerie: { type: "boolean", description: "true si le mot de passe d'une BOÎTE MAIL Microsoft 365 est à changer" },
+          adresse_mail: { type: ["string", "null"], description: "Adresse de la boîte mail concernée (ex. reservation@hotel.com), telle qu'écrite" },
           nouveau_nom_affiche: { type: ["string", "null"], description: "Seulement si le client demande de renommer la session : le nouveau nom, tel qu'écrit" },
         } },
       compte_ad: { type: ["string", "null"], description: "Uniquement si tu demandes un script dont demande_un_compte_ad = true : l'identifiant Windows du compte concerné (ex. prenom.nom, guestrelation), tel que donné dans le ticket. Jamais un compte administrateur. null si l'identifiant n'est pas clairement indiqué." },
@@ -1878,7 +1880,7 @@ async function traiterTicket(env, ticketId) {
   // Réinitialisation / renommage de session Windows demandé par mail : Oscar remplit la demande comme le formulaire
   // « Modification Compte et Password » et prépare la fiche « Session Windows » (lecture seule). Rien n'est modifié avant le « Oui ».
   const sw = p.session_windows;
-  if (sw && /mot de passe windows/i.test(String(a.procOk.titre || "")) && mode !== "off" && mode !== "simulation" && p.statut !== "en_cours") {
+  if (sw && /mot de passe windows|mot de passe microsoft 365/i.test(String(a.procOk.titre || "")) && mode !== "off" && mode !== "simulation" && p.statut !== "en_cours") {
     const r = await preparerSessionDepuisMail(env, t, sw, a.ninja.identification);
     if (r.ok) {
       await journaliser(env, a, t, null, "auto", "proposee");
@@ -2200,7 +2202,7 @@ function estMdpWindows(t) {
   const f = provFormulaire(t);
   if (!(f.template === "modifmail" || /Modification Compte et Password/i.test(String(t.subject || "")))) return false;
   const actions = Array.isArray(f.actions) ? f.actions.map(String) : [];
-  return actions.some(a => /mot de passe du compte windows|nom affich[ée] de la session/i.test(a)) && !!String(f.compte || f.nom || "").trim();
+  return actions.some(a => /mot de passe du compte windows|nom affich[ée] de la session|mot de passe de la messagerie/i.test(a)) && !!String(f.compte || f.nom || f.adresseMail || "").trim();
 }
 const estCircuitProv = (t) => estArriveeNouveau(t) || estReprise(t) || estCreationMail(t) || estMdpWindows(t);
 
@@ -2214,6 +2216,8 @@ function provIdentiteMdp(f) {
     candidats: [], services: [], compteDemande: brut.slice(0, 120),
     faireMdp: (Array.isArray(f.actions) ? f.actions : []).some(a => /mot de passe du compte windows/i.test(String(a))),
     faireNom: (Array.isArray(f.actions) ? f.actions : []).some(a => /nom affich[ée] de la session/i.test(String(a))),
+    faireMail: (Array.isArray(f.actions) ? f.actions : []).some(a => /mot de passe de la messagerie/i.test(String(a))),
+    adresseMail: (/^[^@\s\\]+@[^@\s]+\.[a-z]{2,}$/i.test(String(f.adresseMail || "").trim()) ? String(f.adresseMail).trim() : mail).toLowerCase(),
     nouveauNomAffiche: String(f.nouveauNomAffiche || "").replace(/\s+/g, " ").trim().slice(0, 64), validateur: String(f.validateurEmail || "").trim().toLowerCase().slice(0, 200),
     ancien: { mail, prenom: n.prenom, nom: n.nom, libelle: String(f.nom || brut).trim().slice(0, 120),
       sam: RE_SAM.test(samB) && !RE_COMPTE_SENSIBLE.test(samB) ? samB : "" } };
@@ -2463,22 +2467,23 @@ async function preparerSessionDepuisMail(env, t, sw, ident) {
   const net = v => String(v || "").replace(/\s+/g, " ").trim().slice(0, 120);
   const f0 = (t.donnees_formulaire && typeof t.donnees_formulaire === "object") ? t.donnees_formulaire : {};
   if (f0.template && !f0.prepare_par_oscar) return { ok: false, erreur: "Ce ticket vient déjà d'un formulaire du portail." };
-  let compte = net(sw && sw.compte);
-  if (!compte && ident && ident.dernierUtilisateur) compte = net(ident.dernierUtilisateur);
+  const adresseMail = /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(net(sw && sw.adresse_mail)) ? net(sw.adresse_mail).toLowerCase() : "";
+  let compte = net(sw && sw.compte) || adresseMail;
   const nom = net(sw && sw.nom_collaborateur) || compte;
   const nouveauNom = net(sw && sw.nouveau_nom_affiche).slice(0, 64);
   const actions = [];
   if (!(sw && sw.reinitialiser_mot_de_passe === false)) actions.push("Mot de passe du compte Windows");
   if (nouveauNom) actions.push("Nom affiché de la session (sans changer l'identifiant ni le mot de passe)");
+  if (sw && sw.mot_de_passe_messagerie === true && adresseMail) actions.push("Mot de passe de la messagerie (mail)");
   if (!compte || !actions.length) return { ok: false, erreur: "Session non identifiée." };
-  const form = { template: "modifmail", nom, compte, actions, nouveauNomAffiche: nouveauNom, prepare_par_oscar: true,
+  const form = { template: "modifmail", nom, compte, actions, nouveauNomAffiche: nouveauNom, adresseMail, prepare_par_oscar: true,
     posteHostname: (ident && ident.hostname) ? String(ident.hostname).toUpperCase() : "" };
   await sb(env, `tickets?id=eq.${t.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ donnees_formulaire: form }) });
   t.donnees_formulaire = form;
   if (!estMdpWindows(t)) return { ok: false, erreur: "Demande incomplète." };
   const r = await provPreparer(env, t.id).catch(e => ({ ok: false, erreur: String((e && e.message) || e) }));
   await ajouterNoteInterne(env, t, "Session Windows demandée par mail : Oscar a rempli la demande (session : " + compte + (nom !== compte ? " — " + nom : "") +
-    " ; " + actions.map(x => /mot de passe/i.test(x) ? "mot de passe" : "nom affiché « " + nouveauNom + " »").join(" + ") + ") et prépare la fiche (" + (r.statut || r.erreur || "?") + "). Vérifiez la validation RH / direction avant de répondre Oui.");
+    " ; " + actions.map(x => /messagerie/i.test(x) ? "mot de passe de la boîte " + adresseMail : /mot de passe/i.test(x) ? "mot de passe Windows" : "nom affiché « " + nouveauNom + " »").join(" + ") + ") et prépare la fiche (" + (r.statut || r.erreur || "?") + "). Vérifiez la validation RH / direction avant de répondre Oui.");
   return { ok: true, statut: r.statut || (r.ok === false ? "erreur" : "?"), erreur: r.erreur || null };
 }
 async function routeRepriseDepuisMail(env, body) {
@@ -2562,6 +2567,12 @@ async function provPreparer(env, ticketId) {
   if (mailSeul) {
     await provMajFiche(env, t.id, { ...base, proposition: { ...id, mode: "mail_seul" }, statut: "sans_ad", erreur: "Création d'adresse mail seule : pas de compte Windows à créer." });
     return { ok: true, statut: "sans_ad", mailSeul: true };
+  }
+  // Mot de passe de messagerie seul : pas de lecture de l'AD, la fiche est prête (le changement se fait dans Microsoft 365)
+  if (mdp && id.faireMail && !id.faireMdp && !id.faireNom) {
+    await provMajFiche(env, t.id, { ...base, statut: "prete" });
+    await provPrevenirEquipe(env, t.id, "prête à valider", "Oscar a préparé le changement du mot de passe de la boîte Microsoft 365 <b>" + echapper(id.adresseMail || id.compteDemande || "?") + "</b>. Vérifiez la validation RH / direction, puis ouvrez le ticket et répondez Oui / Non.").catch(() => {});
+    return { ok: true, statut: "prete", mailSeul: true };
   }
   // Reprise sur un PC cité, hôtel sans contrôleur de domaine : reprise d'un compte LOCAL du PC
   if (reprise && /^\d+$/.test(String(f.posteDeviceId || ""))) {
@@ -2707,7 +2718,7 @@ async function provValider(env, body, auth) {
     if (!pris || !pris.length) return { status: 409, body: { error: "Une décision vient d'être prise sur cette fiche." } };
     await ajouterNoteInterne(env, t, (fiche.proposition && fiche.proposition.mode === "mdp" ? "Réinitialisation du mot de passe refusée par " : "Création de compte refusée par ") + auth.nom + (motif ? " : " + motif : ""));
     if (body.prevenir !== false && motif) {
-      await repondreAuClient(env, t, hotel, msgs, "Bonjour, je suis Oscar, l'agent de DSI Hotel.\n\nVotre demande de " + (fiche.proposition && fiche.proposition.mode === "mdp" ? "réinitialisation de mot de passe" : "création de compte") + " n'a pas été retenue par notre équipe :\n" + motif);
+      await repondreAuClient(env, t, hotel, msgs, "Je suis Oscar, l'agent de DSI Hotel.\n\nVotre demande de " + (fiche.proposition && fiche.proposition.mode === "mdp" ? "réinitialisation de mot de passe" : "création de compte") + " n'a pas été retenue par notre équipe :\n" + motif);
       await provMajFiche(env, t.id, { client_prevenu: true });
     }
     return { status: 200, body: { ok: true, statut: "refusee" } };
@@ -2958,42 +2969,56 @@ async function provValiderRepriseLocal(env, body, auth, fiche, t, hotel, quand) 
 // « Oui » sur une réinitialisation du mot de passe Windows : script prov_ad_mdp sur le DC (mot de passe lu une fois)
 async function provValiderMdp(env, body, auth, fiche, t, hotel, quand) {
   const lecture = fiche.ad_lecture || null;
-  if (fiche.statut !== "prete" || !lecture) return { status: 409, body: { error: "La lecture de l'AD n'est pas prête." } };
   const c = body.compte || {};
-  const cible = (fiche.proposition.cibles || []).find(x => x && x.sam === String(c.cibleSam || ""));
-  if (!cible) return { status: 400, body: { error: "Choisissez le compte concerné." } };
-  if (c.mdp === false && !String(c.nomAffiche || "").trim()) return { status: 400, body: { error: "Rien à faire : cochez la réinitialisation du mot de passe ou indiquez le nouveau nom affiché." } };
-  if (/[<>"\\/\[\]:;|=,+*?@]/.test(String(c.nomAffiche || ""))) return { status: 400, body: { error: "Nouveau nom affiché : caractères non autorisés (< > \" \\ / [ ] : ; | = , + * ? @)." } };
-  if (cible.protege || !RE_SAM.test(cible.sam) || RE_COMPTE_SENSIBLE.test(cible.sam)) return { status: 400, body: { error: "Compte protégé ou réservé : réinitialisation refusée (" + cible.sam + ")." } };
-  const c2 = await provDc(env, hotel);
-  if (!c2.dc) return { status: 409, body: { error: "Réinitialisation impossible : " + c2.erreur } };
-  if (lecture.serveur && nomCourt(lecture.serveur) !== c2.dc.hostname) return { status: 409, body: { error: "Le contrôleur de domaine a changé depuis la lecture (" + lecture.serveur + " → " + c2.dc.hostname + ") : relisez l'AD." } };
+  const faireMdp = c.mdp !== false && c.ad !== false;
+  const nouveauNom = String(c.nomAffiche || "").replace(/\s+/g, " ").trim().slice(0, 64);
+  const faireAd = faireMdp || !!nouveauNom;
+  const adresseMail = String(body.adresseMail || "").trim().toLowerCase();
+  const faireMail = body.mail === true;
+  if (fiche.statut !== "prete") return { status: 409, body: { error: "La fiche n'est pas prête." } };
+  if (!faireAd && !faireMail) return { status: 400, body: { error: "Rien à faire : cochez au moins une action (mot de passe Windows, nom affiché, mot de passe de la messagerie)." } };
+  if (faireMail && !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(adresseMail)) return { status: 400, body: { error: "Adresse de la boîte Microsoft 365 invalide." } };
+  if (/[<>"\\/\[\]:;|=,+*?@]/.test(nouveauNom)) return { status: 400, body: { error: "Nouveau nom affiché : caractères non autorisés (< > \" \\ / [ ] : ; | = , + * ? @)." } };
+  let cible = null, c2 = null;
+  if (faireAd) {
+    if (!lecture) return { status: 409, body: { error: "La lecture de l'AD n'est pas prête." } };
+    cible = (fiche.proposition.cibles || []).find(x => x && x.sam === String(c.cibleSam || ""));
+    if (!cible) return { status: 400, body: { error: "Choisissez le compte Windows concerné." } };
+    if (cible.protege || !RE_SAM.test(cible.sam) || RE_COMPTE_SENSIBLE.test(cible.sam)) return { status: 400, body: { error: "Compte protégé ou réservé : réinitialisation refusée (" + cible.sam + ")." } };
+    c2 = await provDc(env, hotel);
+    if (!c2.dc) return { status: 409, body: { error: "Réinitialisation impossible : " + c2.erreur } };
+    if (lecture.serveur && nomCourt(lecture.serveur) !== c2.dc.hostname) return { status: 409, body: { error: "Le contrôleur de domaine a changé depuis la lecture (" + lecture.serveur + " → " + c2.dc.hostname + ") : relisez l'AD." } };
+  }
   const reserve = await sbJson(env, `provisioning_fiches?ticket_id=eq.${t.id}&decision=is.null`, { method: "PATCH", headers: { Prefer: "return=representation" },
     body: JSON.stringify({ decision: { choix: "oui", par: auth.nom, le: quand, en_cours: true }, maj_le: quand }) }).catch(() => null);
   if (!reserve || !reserve.length) return { status: 409, body: { error: "Une décision vient d'être prise sur cette fiche par quelqu'un d'autre." } };
   const liberer = () => sb(env, `provisioning_fiches?ticket_id=eq.${t.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ decision: null }) }).catch(() => {});
-  const faireMdp = c.mdp !== false;
-  const nouveauNom = String(c.nomAffiche || "").replace(/\s+/g, " ").trim().slice(0, 64);
-  const motDePasse = faireMdp ? provMotDePasse(lecture.mdpLongueurMin) : null;
+  const motDePasse = faireMdp ? provMotDePasse(lecture && lecture.mdpLongueurMin) : null;
   const changer = c.changerALaConnexion !== false;
-  if (faireMdp) await sbJson(env, "provisioning_secrets?on_conflict=ticket_id", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-    body: JSON.stringify({ ticket_id: t.id, secret_chiffre: await chiffrer(env, motDePasse), cree_le: quand }) });
-  let adResultat;
-  try {
-    const s = await provScript(env, "prov_ad_mdp");
-    const jeton = await provLancer(env, c2.org.id, c2.dc, s, { cibleSam: cible.sam, mdp: faireMdp, changerALaConnexion: changer, nomAffiche: nouveauNom || undefined }, t.id);
-    adResultat = { jeton, serveur: c2.dc.hostname, lance_le: quand };
-  } catch (e) {
-    await sb(env, `provisioning_secrets?ticket_id=eq.${t.id}`, { method: "DELETE" }).catch(() => {});
-    await liberer();
-    return { status: 502, body: { error: "Lancement de la réinitialisation impossible : " + String((e && e.message) || e).slice(0, 300) } };
+  let adResultat = null;
+  if (faireAd) {
+    if (faireMdp) await sbJson(env, "provisioning_secrets?on_conflict=ticket_id", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+      body: JSON.stringify({ ticket_id: t.id, secret_chiffre: await chiffrer(env, motDePasse), cree_le: quand }) });
+    try {
+      const s = await provScript(env, "prov_ad_mdp");
+      const jeton = await provLancer(env, c2.org.id, c2.dc, s, { cibleSam: cible.sam, mdp: faireMdp, changerALaConnexion: changer, nomAffiche: nouveauNom || undefined }, t.id);
+      adResultat = { jeton, serveur: c2.dc.hostname, lance_le: quand };
+    } catch (e) {
+      await sb(env, `provisioning_secrets?ticket_id=eq.${t.id}`, { method: "DELETE" }).catch(() => {});
+      await liberer();
+      return { status: 502, body: { error: "Lancement de la réinitialisation impossible : " + String((e && e.message) || e).slice(0, 300) } };
+    }
   }
-  const compte = { mode: "mdp", cibleSam: cible.sam, sam: cible.sam, upn: cible.upn || "", nomAffiche: nouveauNom || cible.nom || fiche.proposition.nomAffiche || cible.sam, ancienNom: cible.nom || "", nouveauNom, mdp: faireMdp, synchro: !!cible.synchro, changerALaConnexion: changer };
+  const p0 = fiche.proposition || {};
+  const compte = { mode: "mdp", cibleSam: cible ? cible.sam : "", sam: cible ? cible.sam : "", upn: cible ? (cible.upn || "") : "",
+    nomAffiche: nouveauNom || (cible && cible.nom) || p0.nomAffiche || (cible && cible.sam) || adresseMail, ancienNom: (cible && cible.nom) || "", nouveauNom,
+    mdp: faireMdp, synchro: !!(cible && cible.synchro), changerALaConnexion: changer, adresseMail: faireMail ? adresseMail : "" };
   await provMajFiche(env, t.id, { statut: "en_creation", ad_resultat: adResultat, m365_resultat: null,
-    decision: { choix: "oui", mode: "mdp", par: auth.nom, le: quand, ad: true, mail: false, compte, rh_atteste: body.rhConfirme === true } });
-  await ajouterNoteInterne(env, t, (faireMdp ? "Réinitialisation du mot de passe Windows" : "Changement du nom affiché") + (faireMdp && nouveauNom ? " + nom affiché « " + nouveauNom + " »" : !faireMdp ? " « " + nouveauNom + " »" : "") + " validé par " + auth.nom + " — compte " + cible.sam + ", script lancé sur " + adResultat.serveur + ".");
-  console.log(`Oscar : réinitialisation mot de passe validée par ${auth.user.email} (${t.reference || t.id}) compte=${cible.sam}`);
-  return { status: 200, body: { ok: true, motDePasse, ad: { sam: cible.sam, upn: cible.upn || "", serveur: adResultat.serveur, synchro: !!cible.synchro }, mail: false, compte } };
+    decision: { choix: "oui", mode: "mdp", par: auth.nom, le: quand, ad: faireAd, mail: faireMail, compte, rh_atteste: body.rhConfirme === true } });
+  const quoi = [faireMdp ? "mot de passe Windows" : "", nouveauNom ? "nom affiché « " + nouveauNom + " »" : "", faireMail ? "mot de passe de la boîte " + adresseMail : ""].filter(Boolean).join(" + ");
+  await ajouterNoteInterne(env, t, "Modification validée par " + auth.nom + " : " + quoi + (cible ? " — compte Windows " + cible.sam + ", script lancé sur " + adResultat.serveur : "") + ".");
+  console.log(`Oscar : modification de compte validée par ${auth.user.email} (${t.reference || t.id}) ${quoi}`);
+  return { status: 200, body: { ok: true, motDePasse, ad: cible ? { sam: cible.sam, upn: cible.upn || "", serveur: adResultat.serveur, synchro: !!cible.synchro } : null, mail: faireMail, compte } };
 }
 
 // Le portail signale le résultat de la création Microsoft 365 (Worker dsi-hotel-provisioning)
@@ -3002,7 +3027,7 @@ async function provM365Fait(env, body) {
   const fiche = await provFiche(env, body.ticketId);
   if (!fiche || !fiche.decision || fiche.decision.choix !== "oui" || !fiche.decision.mail) return { status: 409, body: { error: "Aucune création Microsoft 365 attendue sur ce ticket." } };
   // On relit le journal du Worker de création plutôt que de croire le navigateur
-  const p = await sbJson(env, `m365_provisionings?ticket_id=eq.${body.ticketId}&select=upn,licence,statut,cree_par,cree_le,details&order=cree_le.desc&limit=1`).catch(() => []);
+  const p = await sbJson(env, `m365_provisionings?ticket_id=eq.${body.ticketId}` + (fiche.decision.le ? `&cree_le=gte.${encodeURIComponent(fiche.decision.le)}` : "") + `&select=upn,licence,statut,cree_par,cree_le,details&order=cree_le.desc&limit=1`).catch(() => []);
   const j = p && p[0];
   const res = j ? { upn: j.upn, licence: j.licence, statut: j.statut, le: j.cree_le, etapes: (j.details && Array.isArray(j.details.etapes)) ? j.details.etapes.slice(0, 15) : undefined } : { statut: "echec", erreur: String(body.erreur || "création non effectuée").slice(0, 300) };
   await provMajFiche(env, body.ticketId, { m365_resultat: res });
@@ -3025,31 +3050,42 @@ async function provFinaliser(env, ticketId) {
   const adOk = !d.ad || (ad && ad.ok), mailOk = !d.mail || (m && (m.statut === "ok" || m.statut === "partiel"));
   const groupesKo = d.ad && ad && Array.isArray(ad.groupes) ? ad.groupes.filter(g => !g.ok) : [];
   const nom = (d.compte && d.compte.nomAffiche) || f.nom || "le collaborateur";
-  const l = ["Bonjour, je suis Oscar, l'agent de DSI Hotel.", ""];
+  const l = ["Je suis Oscar, l'agent de DSI Hotel.", ""];
   const reprise = d.mode === "reprise";
   const ancienNom = reprise ? ((d.compte && (d.compte.ancienNom || d.compte.cibleSam)) || f.compteAModifier || "l'ancien collaborateur") : "";
   if (d.mode === "mdp") {
     const sess = ((ad && ad.netbios) ? ad.netbios + "\\" : "") + d.compte.sam;
     const lm = Math.max(parseInt((fiche.ad_lecture || {}).mdpLongueurMin, 10) || 0, 8);
-    const avecMdp = d.compte.mdp !== false;
-    if (adOk && d.compte.nouveauNom) {
+    const avecMdp = !!d.ad && d.compte.mdp !== false;
+    const boite = d.compte.adresseMail || (m && m.upn) || "";
+    const tout = adOk && mailOk;
+    let lien = false;
+    if (d.ad && adOk && d.compte.nouveauNom) {
       const nomOk = !(ad && Array.isArray(ad.etapes) && ad.etapes.some(e => /nom affich/i.test(e.etape || "") && e.ok === false));
-      l.push(nomOk ? "Le nom affiché de la session Windows " + sess + " est désormais « " + d.compte.nouveauNom + " »" + (d.compte.ancienNom ? " (auparavant « " + d.compte.ancienNom + " »)" : "") + ". L'identifiant de connexion" + (avecMdp ? "" : " et le mot de passe") + " ne changent pas ; le nouveau nom apparaît à la prochaine ouverture de session." : "Le nom affiché de la session " + sess + " n'a pas pu être changé ; un technicien DSI Hotel s'en occupe.");
-      if (avecMdp) l.push("");
+      l.push(nomOk ? "Le nom affiché de la session Windows " + sess + " est désormais « " + d.compte.nouveauNom + " »" + (d.compte.ancienNom ? " (auparavant « " + d.compte.ancienNom + " »)" : "") + ". L'identifiant de connexion" + (avecMdp ? "" : " et le mot de passe") + " ne changent pas ; le nouveau nom apparaît à la prochaine ouverture de session." : "Le nom affiché de la session " + sess + " n'a pas pu être changé ; un technicien DSI Hotel s'en occupe.", "");
     }
-    if (adOk && avecMdp) {
-      l.push("Le mot de passe de la session Windows " + sess + " (" + nom + ") a été réinitialisé" + ((ad && Array.isArray(ad.etapes) && ad.etapes.some(e => /déverrouill/i.test(e.etape || ""))) ? " et le compte déverrouillé" : "") + ".", "",
-        "Le nouveau mot de passe provisoire vous sera envoyé dans un autre mail, par un lien sécurisé : ce lien est personnel, utilisable une seule fois et valable 1 heure.");
-      if (d.compte.changerALaConnexion !== false) l.push("À la prochaine ouverture de session Windows, " + nom + " saisira ce mot de passe provisoire puis choisira son propre mot de passe : au moins " + lm + " caractères, avec des majuscules, des minuscules, des chiffres et un caractère spécial, sans reprendre son nom.");
+    if (d.ad && adOk && avecMdp) {
+      lien = true;
+      l.push("Le mot de passe de la session Windows " + sess + " (" + nom + ") a été réinitialisé" + ((ad && Array.isArray(ad.etapes) && ad.etapes.some(e => /déverrouill/i.test(e.etape || ""))) ? " et le compte déverrouillé" : "") + ".");
+      if (d.compte.changerALaConnexion !== false) l.push("À la prochaine ouverture de session Windows, " + nom + " saisira le mot de passe provisoire puis choisira son propre mot de passe : au moins " + lm + " caractères, avec des majuscules, des minuscules, des chiffres et un caractère spécial, sans reprendre son nom.");
       if (d.compte.synchro) l.push("Le même mot de passe servira ensuite pour Microsoft 365 (Outlook, Teams) : la synchronisation prend jusqu'à 30 minutes.");
-    } else if (!adOk) l.push("La modification de la session " + sess + " n'a pas pu être faite automatiquement ; un technicien DSI Hotel reprend votre demande.");
+      l.push("");
+    } else if (d.ad && !adOk) l.push("La modification de la session Windows " + sess + " n'a pas pu être faite automatiquement ; un technicien DSI Hotel s'en occupe.", "");
+    if (d.mail && mailOk) {
+      lien = true;
+      l.push("Le mot de passe de la boîte mail " + boite + " a été changé" + ((m && Array.isArray(m.etapes) && m.etapes.some(e => /déconnect/i.test(e.etape || "") && e.ok)) ? " et les connexions ouvertes (téléphones, Outlook, webmail) ont été déconnectées" : "") + ".",
+        "Il faudra saisir le nouveau mot de passe sur chaque appareil qui utilise cette boîte (Outlook, téléphone). " + "À la première connexion, Microsoft demandera de choisir un mot de passe personnel.", "");
+    } else if (d.mail) l.push("Le changement du mot de passe de la boîte " + (boite || "mail") + " n'a pas pu être fait automatiquement ; un technicien DSI Hotel s'en occupe.", "");
+    if (lien) l.push("Le" + ((d.ad && adOk && avecMdp) && (d.mail && mailOk) ? "s" : "") + " mot" + ((d.ad && adOk && avecMdp) && (d.mail && mailOk) ? "s" : "") + " de passe provisoire" + ((d.ad && adOk && avecMdp) && (d.mail && mailOk) ? "s vous seront envoyés" : " vous sera envoyé") + " dans un autre mail, par un lien sécurisé : ce lien est personnel, utilisable une seule fois et valable 1 heure.");
+    while (l.length && l[l.length - 1] === "") l.pop();
     const corpsM = l.join("\n");
     const envoiM = await repondreAuClient(env, t, hotel, msgs, corpsM).catch(e => ({ emailOk: false, emailErreur: String(e) }));
-    await provMajFiche(env, ticketId, { statut: adOk ? "terminee" : "partielle" });
-    await ajouterNoteInterne(env, t, (avecMdp ? "Réinitialisation du mot de passe" : "Changement du nom affiché") + " " + (adOk ? "faite" : "ÉCHOUÉE") + " — " + d.compte.sam + (adOk ? "" : " : " + ((ad && ad.erreur) || "?")) + (envoiM && envoiM.emailOk === false ? " — ⚠ email au demandeur non parti" : ""));
-    await provPrevenirEquipe(env, ticketId, adOk ? "terminée" : "ÉCHEC — à reprendre", "<p>" + texteVersHtml(corpsM) + "</p>" +
-      (adOk && !avecMdp ? "<p>Rien à envoyer : pensez à fermer le ticket.</p>" : adOk ? "<p>Pensez à envoyer le mot de passe provisoire au demandeur par lien sécurisé (réponse type « Changement PASSWORD », lien valable 1 h) et à fermer le ticket.</p>" : "<p><b>À reprendre :</b> " + echapper((ad && ad.erreur) || "voir la note interne") + "</p>"));
-    return { statut: adOk ? "terminee" : "partielle" };
+    await provMajFiche(env, ticketId, { statut: tout ? "terminee" : "partielle" });
+    const err = [d.ad && !adOk ? "Windows : " + ((ad && ad.erreur) || "?") : "", d.mail && !mailOk ? "Microsoft 365 : " + ((m && m.erreur) || "?") : ""].filter(Boolean).join(" ; ");
+    await ajouterNoteInterne(env, t, "Modification de compte " + (tout ? "faite" : "ÉCHOUÉE en partie") + (d.compte.sam ? " — " + d.compte.sam : "") + (boite ? " — " + boite : "") + (err ? " : " + err : "") + (envoiM && envoiM.emailOk === false ? " — ⚠ email au demandeur non parti" : ""));
+    await provPrevenirEquipe(env, ticketId, tout ? "terminée" : "ÉCHEC — à reprendre", "<p>" + texteVersHtml(corpsM) + "</p>" +
+      (tout && !lien ? "<p>Rien à envoyer : pensez à fermer le ticket.</p>" : tout ? "<p>Pensez à envoyer le(s) mot(s) de passe provisoire(s) au demandeur par lien sécurisé (réponse type « Changement PASSWORD », lien valable 1 h) et à fermer le ticket.</p>" : "<p><b>À reprendre :</b> " + echapper(err || "voir la note interne") + "</p>"));
+    return { statut: tout ? "terminee" : "partielle" };
   }
   if (reprise && d.nomSeulement) {
     l.push(adOk ? "Le nom affiché de la session " + ((ad && ad.netbios) ? ad.netbios + "\\" : "") + d.compte.sam + " est maintenant « " + nom + " »." : "Le changement du nom affiché de la session " + d.compte.sam + " n'a pas pu être fait ; un technicien reprend la demande.");
@@ -3122,7 +3158,9 @@ async function routeProvFiche(env, body) {
   const reprise = estReprise(t);
   if (estMdpWindows(t)) {
     const v = await sbJson(env, `ticket_validations?ticket_id=eq.${t.id}&select=status,validateur_email&order=created_at.desc&limit=1`).catch(() => []);
-    return { status: 200, body: { concerne: true, type: "mdp", fiche, hotel: (hs && hs[0]) || null, reste: [], memo, validation: (v && v[0]) || null,
+    const tn = t.hotel_id ? await sbJson(env, `m365_tenants?hotel_id=eq.${t.hotel_id}&select=nom,provisioning_actif`).catch(() => []) : [];
+    const tenantM365 = (tn || []).find(x => x.provisioning_actif) || (tn || [])[0] || null;
+    return { status: 200, body: { concerne: true, type: "mdp", fiche, hotel: (hs && hs[0]) || null, reste: [], memo, validation: (v && v[0]) || null, tenantM365,
       prepareParOscar: provFormulaire(t).prepare_par_oscar === true,
       propositionInitiale: !(fiche && fiche.proposition) ? provIdentiteMdp(provFormulaire(t)) : undefined } };
   }

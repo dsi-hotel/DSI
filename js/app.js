@@ -2979,7 +2979,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   // (la liste des tickets n'a que le modèle du formulaire : le Worker confirme le type « mdp » à la lecture de la fiche)
   const estTicketMdpWindows = (t) => { const f = (t && t.donnees_formulaire) || {};
     if (!t || !(t.form_tpl === "modifmail" || f.template === "modifmail" || /Modification Compte et Password/i.test(String(t.subject || "")))) return false;
-    return !Array.isArray(f.actions) || f.actions.some(a => /mot de passe du compte windows/i.test(String(a))); };
+    return !Array.isArray(f.actions) || f.actions.some(a => /mot de passe du compte windows|nom affich[ée] de la session/i.test(String(a))); };
 
   const callProvisioning = async (route, payload) => {
     const { data: s } = await sb.auth.getSession();
@@ -3029,7 +3029,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
       const f = d.fiche;
       if (d.type === "mdp") {
         const p = (f && f.proposition) || d.propositionInitiale || {};
-        setAdForm(prev => (prev && prev.ticketId === ticketId && prev.mdp && prev.luLe === (f && f.ad_lu_le)) ? prev : { ticketId, mdp: true, luLe: f && f.ad_lu_le, cibleSam: p.cibleSam || "", changer: true });
+        setAdForm(prev => (prev && prev.ticketId === ticketId && prev.mdp && prev.luLe === (f && f.ad_lu_le)) ? prev : { ticketId, mdp: true, luLe: f && f.ad_lu_le, cibleSam: p.cibleSam || "", changer: true, faireMdp: p.faireMdp !== false, faireNom: !!p.faireNom, nomAffiche: p.nouveauNomAffiche || "" });
       } else if (d.type === "reprise") {
         const p = (f && f.proposition) || d.propositionInitiale || {};
         setAdForm(prev => (prev && prev.ticketId === ticketId && prev.reprise && prev.luLe === (f && f.ad_lu_le)) ? prev : {
@@ -3229,11 +3229,13 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   // ✅ Oui sur une réinitialisation du mot de passe Windows (script sur le DC, mot de passe lu une fois)
   const validerMdp = async (t, plan) => {
     const { a, nom } = plan;
-    if (!confirm("Réinitialiser le mot de passe Windows du compte " + a.cibleSam + (nom ? " (" + nom + ")" : "") + " ?\n\n" + (a.changer ? "Le collaborateur devra choisir son propre mot de passe à la prochaine ouverture de session." : "Le mot de passe provisoire restera valable (pas de changement imposé).") + "\n\nLe mot de passe provisoire s'affichera une seule fois.")) return;
+    const nn = a.faireNom ? String(a.nomAffiche || "").trim() : "";
+    if (!confirm((a.faireMdp ? "Réinitialiser le mot de passe Windows du compte " + a.cibleSam + (nom ? " (" + nom + ")" : "") : "Compte " + a.cibleSam) + (nn ? "\nNouveau nom affiché : « " + nn + " »" : "") + " ?\n\n" + (a.faireMdp ? (a.changer ? "Le collaborateur devra choisir son propre mot de passe à la prochaine ouverture de session." : "Le mot de passe provisoire restera valable (pas de changement imposé).") + "\n\nLe mot de passe provisoire s'affichera une seule fois." : "L'identifiant de connexion et le mot de passe ne changent pas."))) return;
     setProvBusy(true);
     try {
       const r = await callOscarProv("/provisioning/valider", { ticketId: t.id, choix: "oui", mail: false, rhConfirme: !!plan.rhConfirme,
-        compte: { ad: true, cibleSam: a.cibleSam, changerALaConnexion: !!a.changer } });
+        compte: { ad: true, cibleSam: a.cibleSam, changerALaConnexion: !!a.changer, mdp: !!a.faireMdp, nomAffiche: nn } });
+      if (!a.faireMdp) { alert("✅ Changement du nom affiché lancé sur " + ((r.ad && r.ad.serveur) || "le contrôleur de domaine") + ". Oscar répondra au demandeur dès le retour du script."); loadTicketMsgs(t.id); chargerFicheAd(t.id); return; }
       setProvResultat({ ticketId: t.id, mdp: true, synchro: !!(r.ad && r.ad.synchro), motDePasse: r.motDePasse, ad: r.ad, m365: null, m365Err: null, statut: "ok" });
       loadTicketMsgs(t.id);
       chargerFicheAd(t.id);
@@ -3280,21 +3282,25 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
       sec.push(React.createElement('select', { key: "c", value: a.cibleSam, onChange: e => setA("cibleSam", e.target.value), style: { ...champ, marginBottom: 10, borderColor: a.cibleSam ? "#D5DCE8" : "#F0B429" } },
         React.createElement('option', { value: "" }, cibles.length ? "— Choisir le compte —" : "Aucun compte trouvé"),
         cibles.map(c => React.createElement('option', { key: c.sam, value: c.sam, disabled: !!c.protege }, (c.nom || c.sam) + " — " + (lecture.netbios ? lecture.netbios + "\\" : "") + c.sam + (c.upn ? " (" + c.upn + ")" : "") + (c.actif === false ? " · désactivé" : "") + (c.synchro ? " · 🔄 synchronisé" : "") + (c.derniereConnexion ? " · dernière connexion " + c.derniereConnexion : "") + (c.protege ? " · protégé" : "")))));
-      sec.push(React.createElement('label', { key: "ch", style: { display: "flex", alignItems: "flex-start", gap: 8, fontSize: 12.5, color: "#1a1a3e", marginBottom: 6, cursor: "pointer", lineHeight: 1.5 } },
-        React.createElement('input', { type: "checkbox", checked: !!a.changer, onChange: e => setA("changer", e.target.checked), style: { marginTop: 2 } }),
-        "Le collaborateur choisit son propre mot de passe à la prochaine ouverture de session (recommandé)"));
-      manqueM = !a.cibleSam ? "choisissez le compte" : "";
+      const ligneCoche = (k, coche, onCh, txt, sous) => React.createElement('label', { key: k, style: { display: "flex", alignItems: "flex-start", gap: 8, fontSize: 12.5, color: "#1a1a3e", marginBottom: 6, marginLeft: sous ? 24 : 0, cursor: "pointer", lineHeight: 1.5 } },
+        React.createElement('input', { type: "checkbox", checked: !!coche, onChange: e => onCh(e.target.checked), style: { marginTop: 2 } }), txt);
+      sec.push(ligneCoche("fm", a.faireMdp, v => setA("faireMdp", v), React.createElement('b', null, "Réinitialiser le mot de passe")));
+      if (a.faireMdp) sec.push(ligneCoche("ch", a.changer, v => setA("changer", v), "Le collaborateur choisit son propre mot de passe à la prochaine ouverture de session (recommandé)", true));
+      sec.push(ligneCoche("fn", a.faireNom, v => setA("faireNom", v), React.createElement('span', null, React.createElement('b', null, "Changer le nom affiché de la session"), " (l'identifiant de connexion ne change pas)")));
+      if (a.faireNom) sec.push(React.createElement('input', { key: "nn", value: a.nomAffiche || "", maxLength: 64, placeholder: "Nouveau nom affiché (ex. Aloft FOM)", onChange: e => setA("nomAffiche", e.target.value), style: { ...champ, marginBottom: 8, marginLeft: 24, width: "calc(100% - 24px)" } }));
+      const nn = String(a.nomAffiche || "").trim();
+      manqueM = !a.cibleSam ? "choisissez le compte" : (!a.faireMdp && !a.faireNom) ? "rien à faire" : (a.faireNom && !nn) ? "nouveau nom affiché" : (a.faireNom && /[<>"\\/\[\]:;|=,+*?@]/.test(nn)) ? "caractères non autorisés dans le nom" : "";
     }
     const manque = !rhOk ? (parMail ? "cochez la validation RH / direction" : "en attente de validation RH / direction") : !pret ? "fiche pas encore prête" : manqueM;
     return boite(
-      note("🔑 Réinitialisation du mot de passe de la session Windows de " + (prop.nomAffiche || "?") + (prop.compteDemande ? " (" + prop.compteDemande + ")" : "") + ". Seul le mot de passe change (identité, groupes et mail inchangés) ; le compte est déverrouillé s'il l'était.", "#1F4E8C", "#E8F0FB", "m-in"),
+      note("🔑 Modification de la session Windows de " + (prop.nomAffiche || "?") + (prop.compteDemande ? " (" + prop.compteDemande + ")" : "") + (prop.faireNom && prop.nouveauNomAffiche ? " — nouveau nom demandé : « " + prop.nouveauNomAffiche + " »" : "") + ". Seuls le mot de passe et / ou le nom affiché changent (identifiant, groupes et mail inchangés) ; le compte est déverrouillé s'il l'était.", "#1F4E8C", "#E8F0FB", "m-in"),
       blocValidation,
       titreSection("🪟 Compte Windows (AD)"),
       ...sec,
       React.createElement('div', { style: { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", justifyContent: "flex-end", marginTop: 12, paddingTop: 10, borderTop: "1px solid #DCE6F4" } },
         manque && React.createElement('span', { style: { fontSize: 11.5, color: "#8A6D1F" } }, "Pour valider : " + manque),
         fiche && React.createElement('button', { onClick: () => refuserCreation(t), disabled: provBusy, style: { padding: "9px 16px", background: "white", border: "1px solid #E53E3E", color: "#C53030", borderRadius: 7, fontSize: 12.5, fontWeight: 700, cursor: provBusy ? "default" : "pointer" } }, "❌ Non"),
-        React.createElement('button', { onClick: () => validerMdp(t, { a, nom: prop.nomAffiche, rhConfirme: parMail && !!rhAtteste[t.id] }), disabled: !!manque || provBusy || !a, style: { padding: "9px 18px", background: manque ? "#B8C4D6" : "#256029", border: "none", color: "white", borderRadius: 7, fontSize: 12.5, fontWeight: 700, cursor: manque || provBusy ? "default" : "pointer" } }, "✅ Oui, réinitialiser")
+        React.createElement('button', { onClick: () => validerMdp(t, { a, nom: prop.nomAffiche, rhConfirme: parMail && !!rhAtteste[t.id] }), disabled: !!manque || provBusy || !a, style: { padding: "9px 18px", background: manque ? "#B8C4D6" : "#256029", border: "none", color: "white", borderRadius: 7, fontSize: 12.5, fontWeight: 700, cursor: manque || provBusy ? "default" : "pointer" } }, a && !a.faireMdp ? "✅ Oui, renommer" : "✅ Oui, réinitialiser")
       )
     );
   };
@@ -3543,7 +3549,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
 
     // ---------- En-tête ----------
     const entete = React.createElement('div', { style: { display: "flex", alignItems: "center", gap: 8, marginBottom: 10 } },
-      React.createElement('span', { style: { fontSize: 13.5, fontWeight: 700, color: "#1F4E8C" } }, sa && sa.data && sa.data.type === "mdp" ? "🔑 Mot de passe Windows" : "👤 Création des accès"),
+      React.createElement('span', { style: { fontSize: 13.5, fontWeight: 700, color: "#1F4E8C" } }, sa && sa.data && sa.data.type === "mdp" ? "🔑 Session Windows" : "👤 Création des accès"),
       React.createElement('span', { style: { fontSize: 11.5, color: "#5A6B85" } }, "préparée par Oscar"),
       React.createElement('button', { onClick: () => { setAdForm(null); chargerProvisioning(t.id); chargerFicheAd(t.id); }, disabled: provBusy, title: "Relire", style: { ...petitBtn, marginLeft: "auto" } }, "↻")
     );
@@ -3559,12 +3565,19 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
       if (decide.choix === "non") lignes.push(note("⛔ Refusée par " + decide.par + " le " + new Date(decide.le).toLocaleString("fr-FR") + (decide.motif ? " — " + decide.motif : ""), "#C53030", "#FDECEC", "n"));
       else {
         lignes.push(note("✅ Validée par " + decide.par + " le " + new Date(decide.le).toLocaleString("fr-FR") + ".", "#256029", "#EAF6EC", "v"));
-        if (decide.ad && decide.mode === "mdp") lignes.push(note(ad && ad.recu ? (ad.ok ? "✓ Mot de passe Windows de " + decide.compte.sam + " réinitialisé" + ((ad.etapes || []).filter(e => !e.ok).map(e => " — " + e.etape).join("")) : "✗ Réinitialisation : " + (ad.erreur || "échec")) : "⏳ Réinitialisation en cours sur " + ((ad && ad.serveur) || "le contrôleur de domaine") + "…", ad && ad.recu && !ad.ok ? "#C53030" : "#256029", ad && ad.recu && !ad.ok ? "#FDECEC" : "#EAF6EC", "a"));
+        if (decide.ad && decide.mode === "mdp") lignes.push(note(ad && ad.recu ? (ad.ok ? "✓ " + (decide.compte.mdp === false ? "" : "Mot de passe Windows de " + decide.compte.sam + " réinitialisé") + (decide.compte.nouveauNom ? (decide.compte.mdp === false ? "" : " · ") + "nom affiché « " + decide.compte.nouveauNom + " »" : "") + ((ad.etapes || []).filter(e => !e.ok).map(e => " — " + e.etape).join("")) : "✗ Réinitialisation : " + (ad.erreur || "échec")) : "⏳ Réinitialisation en cours sur " + ((ad && ad.serveur) || "le contrôleur de domaine") + "…", ad && ad.recu && !ad.ok ? "#C53030" : "#256029", ad && ad.recu && !ad.ok ? "#FDECEC" : "#EAF6EC", "a"));
         else if (decide.ad) lignes.push(note(ad && ad.recu ? (ad.ok ? "✓ Compte Windows " + decide.compte.sam + (decide.mode === "reprise" ? " repris (ex " + decide.compte.cibleSam + ")" : " créé") + (ad.dn ? " (" + ad.dn + ")" : "") + ((ad.groupes || []).some(g => !g.ok) ? " — groupes non ajoutés : " + ad.groupes.filter(g => !g.ok).map(g => g.sam + " (" + g.erreur + ")").join(", ") : "") : "✗ Compte Windows : " + (ad.erreur || "échec")) : "⏳ Compte Windows " + decide.compte.sam + " en cours de création sur " + ((ad && ad.serveur) || "le DC") + "…", ad && ad.recu ? (ad.ok ? "#256029" : "#C53030") : "#8A6D1F", "white", "a"));
         if (decide.mail) lignes.push(note(m && m.statut ? (m.statut === "echec" ? "✗ " + (decide.mode === "reprise" ? "Microsoft 365" : "Boîte mail") + " : " + (m.erreur || "échec") : "✓ " + (decide.mode === "reprise" ? "Compte Microsoft 365 repris : " : "Boîte mail ") + m.upn + " (" + m.statut + ")") : "⏳ Microsoft 365 en attente…", m && m.statut === "echec" ? "#C53030" : "#256029", "white", "m"));
         if (decide.mode === "reprise" && m && Array.isArray(m.etapes)) m.etapes.filter(e => !e.ok).forEach((e, i) => lignes.push(note("✗ " + e.etape + (e.detail ? " — " + e.detail : ""), "#C53030", "white", "me" + i)));
         lignes.push(note(fiche.client_prevenu ? "✉️ Oscar a répondu au demandeur." : "Oscar répondra au demandeur quand tout sera revenu.", "#5A6B85", "#EEF2F8", "c"));
       }
+      if (decide.mode === "mdp" && ["terminee", "partielle", "refusee"].includes(fiche.statut)) lignes.push(React.createElement('div', { key: "nv", style: { display: "flex", justifyContent: "flex-end" } },
+        React.createElement('button', { disabled: provBusy, style: petitBtn, onClick: async () => {
+          if (!confirm("Ouvrir une nouvelle modification sur ce compte (ex. changer le nom affiché demandé ensuite par le client) ?\n\nRien n'est modifié tant que vous n'avez pas cliqué sur « Oui ».")) return;
+          setProvBusy(true);
+          try { await callOscarProv("/provisioning/valider", { ticketId: t.id, choix: "nouvelle" }); setAdForm(null); chargerFicheAd(t.id); }
+          catch (e) { alert("Impossible : " + (e.message || e)); } finally { setProvBusy(false); }
+        } }, "↻ Nouvelle modification (nom affiché, mot de passe)")));
       return boite(...lignes);
     }
 

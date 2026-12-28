@@ -5,12 +5,14 @@
   DSI Hotel (session MFA) dans le portail, sur un ticket « Modification Compte et Password »
   (« Mot de passe du compte Windows ») validé par le RH / la direction de l'hôtel.
 
-  Réinitialise le mot de passe d'UN compte AD existant :
+  Réinitialise le mot de passe d'UN compte AD existant et/ou change son nom affiché :
     - nouveau mot de passe provisoire (lu UNE seule fois auprès du Worker avec le jeton de la tâche,
       jamais passé en paramètre) ;
     - « changer à la prochaine ouverture de session » coché (sauf changerALaConnexion = false) ;
     - compte déverrouillé s'il l'était. Un compte DÉSACTIVÉ n'est PAS réactivé.
-  Rien d'autre n'est modifié (identité, groupes, adresse mail).
+    - nomAffiche (facultatif) : nouveau nom affiché (DisplayName + nom de l'objet AD) ; l'identifiant
+      de connexion, l'UPN, l'adresse mail et les groupes ne changent pas. mdp = false : nom seul.
+  Rien d'autre n'est modifié (identifiant, groupes, adresse mail).
   Garde-fous : jamais un compte protégé (adminCount = 1) ou réservé (admin, svc, krbtgt…).
 
   NinjaOne : Windows PowerShell, exécuter en tant que System, sur le contrôleur de domaine.
@@ -51,11 +53,17 @@ try {
   if ($cibleSam -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,19}$') { throw "Compte invalide : $cibleSam" }
   if ($cibleSam -match '(?i)admin|^adm[-_.]|^svc[-_.]|krbtgt|^guest$|^invit') { throw "Compte réservé : $cibleSam" }
 
+  $faireMdp = ($p.mdp -ne $false)
+  $nouveauNom = (Couper ("$($p.nomAffiche)" -replace '\s+', ' ') 64)
+  if ($nouveauNom -match '[<>"\\/\[\]:;|=,+*?@]') { throw "Nom affiché invalide : $nouveauNom" }
+  if (-not $faireMdp -and -not $nouveauNom) { throw "Rien à faire (ni mot de passe ni nom affiché)." }
+
   $dom = Get-ADDomain
   $u = Get-ADUser -Identity $cibleSam -Properties adminCount, LockedOut, 'mS-DS-ConsistencyGuid', DisplayName
   if ($u.adminCount -eq 1) { throw "Le compte $cibleSam est un compte protégé (administration) : refusé." }
   $etapes = @()
 
+  if ($faireMdp) {
   # Mot de passe provisoire : lu une seule fois auprès du Worker (avant toute modification)
   $s = Invoke-RestMethod -Uri $UrlSecret -Method Get -Headers @{ 'X-Job-Token' = $Token } -TimeoutSec 60
   $mdp = "$($s.motDePasse)"
@@ -68,7 +76,21 @@ try {
     Set-ADUser -Identity $u -ChangePasswordAtLogon $true
     $etapes += @{ etape = 'Changement du mot de passe demandé à la prochaine ouverture de session'; ok = $true }
   }
-  if ($u.LockedOut) {
+  }
+
+  if ($nouveauNom) {
+    $ancien = "$($u.DisplayName)"
+    Set-ADUser -Identity $u -DisplayName $nouveauNom
+    $etapes += @{ etape = "Nom affiché : $ancien -> $nouveauNom (identifiant inchangé)"; ok = $true }
+    $ou = ($u.DistinguishedName -replace '^CN=(?:\\,|[^,])+,', '')
+    $cn = $nouveauNom
+    $doublon = Get-ADObject -Filter "Name -eq '$(Q $cn)'" -SearchBase $ou -SearchScope OneLevel
+    if ($doublon -and $doublon.ObjectGUID -ne $u.ObjectGUID) { $cn = Couper "$nouveauNom ($($u.SamAccountName))" 64 }
+    try { Rename-ADObject -Identity $u.DistinguishedName -NewName $cn; $etapes += @{ etape = "Objet AD renommé : $cn"; ok = $true } }
+    catch { $etapes += @{ etape = "Renommage de l'objet dans l'annuaire (DisplayName déjà changé)"; ok = $false; erreur = (Couper $_.Exception.Message 200) } }
+    $u = Get-ADUser -Identity $u.SID -Properties adminCount, LockedOut, 'mS-DS-ConsistencyGuid', DisplayName
+  }
+  if ($u.LockedOut -and $faireMdp) {
     Unlock-ADAccount -Identity $u
     $etapes += @{ etape = 'Compte déverrouillé'; ok = $true }
   }
@@ -86,7 +108,7 @@ try {
     etapes = $etapes
     groupes = @()
   }
-  Write-Output "Mot de passe de $($u.SamAccountName) réinitialisé."
+  Write-Output "Compte $($u.SamAccountName) : $(($etapes | ForEach-Object { $_.etape }) -join ' ; ')"
 }
 catch {
   $mdp = $null

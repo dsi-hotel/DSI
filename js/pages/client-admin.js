@@ -364,6 +364,29 @@ function ComptesSuperviseurs({ hotel }) {
     finally { setBusy(false); }
   };
 
+  // Mail au superviseur avec un lien (24 h) qui ouvre l'ajout d'un téléphone après sa connexion habituelle
+  const envoyerLienMfa = async (c) => {
+    if (!confirm("Envoyer à " + c.email + " un lien pour ajouter un téléphone (double authentification) ?\n\nLe lien est valable 24 h ; la personne devra d'abord se connecter normalement.")) return;
+    setBusy(true); setMsg("");
+    try {
+      const lien = window.location.origin + "/?ajout_mfa=1&exp=" + (Date.now() + 24 * 3600000);
+      const texte = "Bonjour " + (c.full_name || "") + ",\n\n" +
+        "Pour ajouter un téléphone à votre double authentification sur le portail DSI Hotel (" + hotel.name + ") :\n\n" +
+        "1. Ouvrez ce lien (valable 24 heures) : " + lien + "\n" +
+        "2. Connectez-vous comme d'habitude avec votre identifiant " + c.email + ".\n" +
+        "3. Un QR code s'affiche : scannez-le avec l'application Microsoft Authenticator ou Google Authenticator du nouveau téléphone, puis saisissez le code à 6 chiffres affiché.\n\n" +
+        "Vos téléphones déjà enregistrés restent actifs.\n" +
+        "Si vous n'avez plus accès à votre ancien téléphone pour vous connecter, répondez à ce mail : nous réinitialiserons votre double authentification.\n\n" +
+        "Vous n'êtes pas à l'origine de cette demande ? Ignorez ce mail et prévenez-nous.\n\nCordialement,";
+      const mail = buildSignedEmail(texte);
+      const res = await fetchEmailApi({ method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ to: c.email, subject: "Portail DSI Hotel — ajouter un téléphone à votre double authentification", text: mail.text, html: mail.html, replyTo: SUPPORT_EMAIL, fromName: "DSI Hotel Support" }) });
+      if (!res.ok) throw new Error("envoi refusé (" + res.status + ")");
+      setMsg("✓ Lien envoyé à " + c.email + " (valable 24 h).");
+    } catch (err) { setMsg("Le mail n'a pas pu partir : " + (err.message || err)); }
+    finally { setBusy(false); }
+  };
+
   const champ = (k, ph, type) => e('input', { type: type || "text", value: form[k], placeholder: ph, onChange: ev => setForm({ ...form, [k]: ev.target.value }), style: { width: "100%", padding: "7px 9px", border: "1px solid #DDD", borderRadius: 6, fontSize: 12, boxSizing: "border-box", marginBottom: 6 } });
   const petitBtn = (label, onClick, rouge) => e('button', { onClick, disabled: busy, style: { background: "none", border: "1px solid " + (rouge ? "#E8B4B4" : "#DDD"), color: rouge ? "#C53030" : "#555", borderRadius: 6, fontSize: 10.5, cursor: "pointer", padding: "3px 8px", whiteSpace: "nowrap" } }, label);
   const date = (d) => d ? new Date(d).toLocaleDateString("fr-FR") : "jamais";
@@ -380,6 +403,7 @@ function ComptesSuperviseurs({ hotel }) {
             e('div', { style: { fontSize: 10.5, color: "#888", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } },
               (c.full_name ? c.email + " · " : "") + (c.telephones ? c.telephones + " téléphone" + (c.telephones > 1 ? "s" : "") : "téléphone pas encore enregistré") + " · dernière connexion : " + date(c.derniere_connexion))
           ),
+          c.email && petitBtn("📧 Lien MFA", () => envoyerLienMfa(c)),
           c.telephones > 0 && petitBtn("Réinit. MFA", () => resetMfa(c)),
           !c.principal && !c.groupe && petitBtn("Supprimer", () => retirer(c), true)
         )),

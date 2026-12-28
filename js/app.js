@@ -21,6 +21,15 @@ function App() {
     } catch (e) { return null; }
   });
 
+  // Lien « ajouter un téléphone » envoyé par mail à un superviseur : ?ajout_mfa=1&exp=<horodatage> (valable 24 h)
+  const [pendingAjoutMfa] = useState(() => {
+    try {
+      const q = new URLSearchParams(window.location.search);
+      return q.get("ajout_mfa") ? { exp: Number(q.get("exp") || 0) } : null;
+    } catch (e) { return null; }
+  });
+  const ajoutMfaFait = React.useRef(false);
+
   // ---------- RESPONSIVE / MOBILE ----------
   const [isMobile, setIsMobile] = useState(typeof window !== "undefined" ? window.innerWidth <= 768 : false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -6006,6 +6015,19 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
       : "❌ Consentement « création de comptes » non accordé : " + (q.get("error_description") || q.get("error") || "annulé") + ".");
     try { const u = new URL(window.location.href); ["admin_consent", "tenant", "state", "error", "error_description", "error_uri", "error_subcode"].forEach(k => u.searchParams.delete(k)); window.history.replaceState(null, "", u.pathname + u.search + u.hash); } catch (e) {}
   }, [isAdmin]);
+
+  // Lien « ajouter un téléphone » reçu par mail : après la connexion, ouvre Mes téléphones et lance l'ajout
+  useEffect(() => {
+    if (!pendingAjoutMfa || ajoutMfaFait.current || !profile || !(isAdmin || isSupervisor)) return;
+    ajoutMfaFait.current = true;
+    try { const u = new URL(window.location.href); ["ajout_mfa", "exp"].forEach(k => u.searchParams.delete(k)); window.history.replaceState(null, "", u.toString()); } catch (e) {}
+    setPage("securite");
+    if (!pendingAjoutMfa.exp || Date.now() > pendingAjoutMfa.exp) {
+      setTimeout(() => setSecMsg("⏱ Ce lien d'ajout de téléphone a expiré (valable 24 h). Vous pouvez ajouter un téléphone ci-dessous avec « Ajouter un appareil », ou demander un nouveau lien au support."), 600);
+      return;
+    }
+    setTimeout(() => { secStartAdd(); }, 800);
+  }, [profile, isAdmin, isSupervisor]);
 
   // Temps réel : carillon à l'arrivée d'une nouvelle alerte haute (Realtime activé par m365_portail.sql)
   useEffect(() => {

@@ -234,7 +234,8 @@ function Page_accueil(ctx) {
         React.createElement('div', { style: { display: "flex", gap: 12, flexWrap: "wrap" } },
           raccourci("📖", "Procédures", "knowledge"),
           raccourci("🗂️", "Mon infrastructure", "mon-installation"),
-          raccourci("📧", "Nouvelle demande", "contact"),
+          raccourci("📧", "Nous décrire votre problème", "contact"),
+          raccourci("📋", "Créations / Modifications de comptes", "templates"),
           ...(isSupervisor ? [raccourci("🎫", "Mes demandes", "tickets-client")] : []),
           ...(isSupervisor ? [raccourci("🔧", "Rapports d'intervention", "rapport-intervention")] : [])
         )

@@ -16,6 +16,13 @@ function Page_contact(ctx) {
         React.createElement('div', { style: { fontSize: 11, color: G2, fontWeight: 600, letterSpacing: "0.5px", marginBottom: 6 } }, "PARLONS DE VOTRE PROBLÈME"),
         React.createElement('h3', { style: { margin: "0 0 8px", fontSize: 20, fontWeight: 600, color: "#1a1a3e" } }, "Contactez notre support technique"),
         React.createElement('div', { style: { fontSize: 13, color: "#777", marginBottom: 20, lineHeight: 1.6 } }, "Décrivez votre problème ci-dessous, un technicien DSI Hotel vous répond rapidement. Tous les champs marqués d'un * sont obligatoires."),
+        // Création / modification / départ d'un compte : redirige vers les demandes guidées (validation RH / direction)
+        React.createElement('button', { type: "button", onClick: () => go("templates"), style: { display: "flex", alignItems: "center", gap: 10, width: "100%", textAlign: "left", background: "#FFF8E6", border: "1px solid #E9D49A", borderRadius: 10, padding: "10px 14px", marginBottom: 18, cursor: "pointer", fontFamily: "inherit" } },
+          React.createElement('span', { style: { fontSize: 20 } }, "📋"),
+          React.createElement('span', { style: { flex: 1, fontSize: 13, color: "#5A4A00", lineHeight: 1.45 } },
+            React.createElement('b', null, "Création, modification ou départ d'un compte ? "),
+            "Nouveau collaborateur, boîte mail, accès… passez plutôt par « Créations / Modifications de comptes » : la demande est guidée et validée plus vite."),
+          React.createElement('span', { style: { fontSize: 13, fontWeight: 700, color: "#8A6D1F", whiteSpace: "nowrap" } }, "Y aller →")),
 
         React.createElement('div', { style: { marginBottom: 20, background: "#FBFAF5", border: "1px solid #EDE6CF", borderRadius: 10, padding: 14 } },
           React.createElement('label', { style: { display: "block", fontSize: 12.5, fontWeight: 600, color: "#8A6D1F", marginBottom: 6 } }, "🔎 Décrivez votre problème en quelques mots"),

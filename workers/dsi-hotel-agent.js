@@ -703,6 +703,13 @@ const OUTIL_PROPOSITION = {
           ancien_nom_complet: { type: ["string", "null"] }, ancien_identifiant: { type: ["string", "null"], description: "Identifiant Windows de l'ancien collaborateur s'il est connu (ex. compte de session du PC cité, monique.msika)" }, ancien_mail: { type: ["string", "null"] },
           nouveau_prenom: { type: ["string", "null"] }, nouveau_nom: { type: ["string", "null"] }, nouveau_poste: { type: ["string", "null"] }, nouveau_mail: { type: ["string", "null"] },
         } },
+      session_windows: { type: ["object", "null"], description: "Uniquement avec la procédure « Mot de passe Windows » quand la demande, reçue PAR MAIL, est de RÉINITIALISER le mot de passe d'une session Windows et / ou de CHANGER LE NOM AFFICHÉ d'une session (sinon null). Le Worker prépare alors la fiche « Session Windows » (lecture seule de l'AD), qu'un technicien valide d'un « Oui ».",
+        properties: {
+          compte: { type: ["string", "null"], description: "Identifiant Windows ou nom de la session tel qu'écrit (ex. carole.aykanat, HOTEL\\maxence.glas, MDH, reception, Bordeaux Housekeeping), ou le dernier utilisateur du PC cité s'il correspond" },
+          nom_collaborateur: { type: ["string", "null"], description: "Nom et prénom de l'utilisateur de la session, ou nom de la session partagée" },
+          reinitialiser_mot_de_passe: { type: "boolean" },
+          nouveau_nom_affiche: { type: ["string", "null"], description: "Seulement si le client demande de renommer la session : le nouveau nom, tel qu'écrit" },
+        } },
       compte_ad: { type: ["string", "null"], description: "Uniquement si tu demandes un script dont demande_un_compte_ad = true : l'identifiant Windows du compte concerné (ex. prenom.nom, guestrelation), tel que donné dans le ticket. Jamais un compte administrateur. null si l'identifiant n'est pas clairement indiqué." },
       message_ecran: { type: ["string", "null"], description: "Uniquement si tu demandes un script dont affiche_un_message = true : le message (500 caractères max) à afficher sur l'écran de l'utilisateur. Texte entre **double astérisques** = gras." },
       assistant_ecran: {
@@ -1144,6 +1151,7 @@ async function analyser(env, dossier, options) {
     assistant_ecran: assistantPropre(p.assistant_ecran, procOk),
     compte_ad: (() => { const c = String(p.compte_ad || "").trim().replace(/^.*\\/, "").replace(/@.*$/, ""); return RE_COMPTE_AD.test(c) && !RE_COMPTE_SENSIBLE.test(c) ? c : null; })(),
     reprise_poste: (p.reprise_poste && typeof p.reprise_poste === "object") ? p.reprise_poste : null,
+    session_windows: (p.session_windows && typeof p.session_windows === "object") ? p.session_windows : null,
     message_ecran: p.message_ecran ? String(p.message_ecran).replace(/[\u0000-\u0008\u000B-\u001F]/g, "").trim().slice(0, 500) || null : null,
     postes_cibles: (() => {
       const cites = new Map(ninja.postes_cites.map(x => [x.hostname, x]));
@@ -1864,6 +1872,20 @@ async function traiterTicket(env, ticketId) {
     }
   }
 
+  // Réinitialisation / renommage de session Windows demandé par mail : Oscar remplit la demande comme le formulaire
+  // « Modification Compte et Password » et prépare la fiche « Session Windows » (lecture seule). Rien n'est modifié avant le « Oui ».
+  const sw = p.session_windows;
+  if (sw && /mot de passe windows/i.test(String(a.procOk.titre || "")) && mode !== "off" && mode !== "simulation" && p.statut !== "en_cours") {
+    const r = await preparerSessionDepuisMail(env, t, sw, a.ninja.identification);
+    if (r.ok) {
+      await journaliser(env, a, t, null, "auto", "proposee");
+      let env1 = {};
+      if (p.reponse_client) env1 = await repondreAuClient(env, t, hotel, msgs, p.reponse_client).catch(() => ({}));
+      return fin({ etat: "provisioning", procedure_id: a.procOk.id, nb_reponses: nbReponses + (env1.messageId ? 1 : 0), messages_agent: agentIds.concat(env1.messageId ? [env1.messageId] : []) },
+        { action: "session Windows par mail : fiche " + (r.statut || "?") });
+    }
+  }
+
   // Scripts demandés : on les lance et on reviendra au prochain passage.
   // Chaque script part sur son appareil : son serveur réservé (ex. TLSJT-IFC et TLSJA-OPI) ou, sinon, le PC du client.
   const choisis = a.scripts.filter(s => p.scripts_demandes.includes(s.cle));
@@ -2430,6 +2452,31 @@ async function preparerRepriseDepuisMail(env, t, rp, ident) {
   await ajouterNoteInterne(env, t, "Reprise de poste demandée par mail : Oscar a rempli la demande (ancien : " + (ancien || ancienMail) + " ; nouveau : " + nouveau +
     (form.posteHostname ? " ; PC : " + form.posteHostname : "") + ") et prépare la fiche de reprise (" + (r.statut || r.erreur || "?") + "). Vérifiez la validation RH / direction avant de répondre Oui.");
   return { ok: true, statut: r.statut || (r.ok === false ? "erreur" : "?"), erreur: r.erreur || null, form };
+}
+// Réinitialisation du mot de passe / renommage d'une session Windows demandé par mail : remplit donnees_formulaire comme
+// le formulaire « Modification Compte et Password », puis prépare la fiche (lecture seule de l'AD). Le technicien atteste
+// la validation RH / direction (case à cocher) et répond Oui.
+async function preparerSessionDepuisMail(env, t, sw, ident) {
+  const net = v => String(v || "").replace(/\s+/g, " ").trim().slice(0, 120);
+  const f0 = (t.donnees_formulaire && typeof t.donnees_formulaire === "object") ? t.donnees_formulaire : {};
+  if (f0.template && !f0.prepare_par_oscar) return { ok: false, erreur: "Ce ticket vient déjà d'un formulaire du portail." };
+  let compte = net(sw && sw.compte);
+  if (!compte && ident && ident.dernierUtilisateur) compte = net(ident.dernierUtilisateur);
+  const nom = net(sw && sw.nom_collaborateur) || compte;
+  const nouveauNom = net(sw && sw.nouveau_nom_affiche).slice(0, 64);
+  const actions = [];
+  if (!(sw && sw.reinitialiser_mot_de_passe === false)) actions.push("Mot de passe du compte Windows");
+  if (nouveauNom) actions.push("Nom affiché de la session (sans changer l'identifiant ni le mot de passe)");
+  if (!compte || !actions.length) return { ok: false, erreur: "Session non identifiée." };
+  const form = { template: "modifmail", nom, compte, actions, nouveauNomAffiche: nouveauNom, prepare_par_oscar: true,
+    posteHostname: (ident && ident.hostname) ? String(ident.hostname).toUpperCase() : "" };
+  await sb(env, `tickets?id=eq.${t.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ donnees_formulaire: form }) });
+  t.donnees_formulaire = form;
+  if (!estMdpWindows(t)) return { ok: false, erreur: "Demande incomplète." };
+  const r = await provPreparer(env, t.id).catch(e => ({ ok: false, erreur: String((e && e.message) || e) }));
+  await ajouterNoteInterne(env, t, "Session Windows demandée par mail : Oscar a rempli la demande (session : " + compte + (nom !== compte ? " — " + nom : "") +
+    " ; " + actions.map(x => /mot de passe/i.test(x) ? "mot de passe" : "nom affiché « " + nouveauNom + " »").join(" + ") + ") et prépare la fiche (" + (r.statut || r.erreur || "?") + "). Vérifiez la validation RH / direction avant de répondre Oui.");
+  return { ok: true, statut: r.statut || (r.ok === false ? "erreur" : "?"), erreur: r.erreur || null };
 }
 async function routeRepriseDepuisMail(env, body) {
   if (!uuidValide(body.ticketId)) return { status: 400, body: { error: "ticketId invalide" } };

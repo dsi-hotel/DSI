@@ -3314,6 +3314,10 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
         }
       }
     }
+    // Fiche pas encore préparée (ou remise à zéro) : bouton de préparation, même pour une demande de boîte mail seule
+    if (!demandeAd && !fiche && hotelFiche) sec.push(React.createElement('div', { key: "m-p0", style: { display: "flex", gap: 8, alignItems: "center", marginBottom: 8 } },
+      React.createElement('button', { onClick: () => preparerFicheAd(t), disabled: provBusy, style: petitBtn }, hotelFiche.provisioning_ad ? "Préparer la fiche (lire l'AD)" : "Préparer la fiche"),
+      React.createElement('span', { style: { fontSize: 11.5, color: "#5A6B85" } }, hotelFiche.provisioning_ad ? "Oscar vérifie dans l'AD si la boîte est synchronisée (lecture seule)." : "")));
     // ---- Microsoft 365 ----
     const secM = [];
     if (demandeMail || (a && a.faireMail)) {
@@ -3346,7 +3350,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
     return boite(
       note("🔑 Demande pour " + (prop.nomAffiche || "?") + (prop.compteDemande ? " (" + prop.compteDemande + ")" : "") + " : " + [prop.faireMdp !== false && demandeAd && !(prop.faireMail && !prop.faireNom && prop.faireMdp === false) ? "mot de passe Windows" : "", prop.faireNom ? "nom affiché" + (prop.nouveauNomAffiche ? " « " + prop.nouveauNomAffiche + " »" : "") : "", prop.faireMail ? "mot de passe de la boîte mail" + (prop.adresseMail ? " " + prop.adresseMail : "") : ""].filter(Boolean).join(" + ") + ". Rien d'autre ne change (identifiant, groupes, adresse).", "#1F4E8C", "#E8F0FB", "m-in"),
       blocValidation,
-      demandeAd && titreSection("🪟 Session Windows (AD)"),
+      (demandeAd || sec.length > 0) && titreSection("🪟 Session Windows (AD)"),
       ...sec,
       secM.length > 0 && titreSection("📧 Boîte mail Microsoft 365"),
       ...secM,

@@ -2206,7 +2206,39 @@ function estMdpWindows(t) {
   const actions = Array.isArray(f.actions) ? f.actions.map(String) : [];
   return actions.some(a => /mot de passe du compte windows|nom affich[ée] de la session|mot de passe de la messagerie/i.test(a)) && !!String(f.compte || f.nom || f.adresseMail || "").trim();
 }
-const estCircuitProv = (t) => estArriveeNouveau(t) || estReprise(t) || estCreationMail(t) || estMdpWindows(t);
+// Formulaire « Suppression de compte » qui vise la messagerie / Microsoft 365 : départ préparé par Oscar
+function estDepart(t) {
+  const f = provFormulaire(t);
+  if (!(f.template === "suppression" || /\[Demande interne\] Suppression de compte/i.test(String(t.subject || "")))) return false;
+  return /messagerie|mail|microsoft|365|office|outlook|teams|licen/i.test(String(f.comptes || "") + " " + String(f.donnees || "")) && !!String(f.nom || "").trim();
+}
+const estCircuitProv = (t) => estArriveeNouveau(t) || estReprise(t) || estCreationMail(t) || estMdpWindows(t) || estDepart(t);
+
+// Départ : retrouve le compte Microsoft 365 dans le dernier rapport de licences de l'hôtel (aucune action)
+async function provPreparerDepart(env, t, hotel) {
+  const f = provFormulaire(t);
+  const norm = x => provSansAccents(String(x || "")).toLowerCase();
+  const mots = norm(f.nom).split(/[^a-z0-9]+/).filter(m => m.length >= 2);
+  const mailCite = (String(f.comptes || "") + " " + String(f.donnees || "") + " " + String(f.nom || "")).match(/[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
+  const rap = ((await sbJson(env, `m365_licences_rapports?hotel_id=eq.${t.hotel_id}&select=donnees`).catch(() => [])) || [])[0];
+  const users = (rap && rap.donnees && Array.isArray(rap.donnees.utilisateurs)) ? rap.donnees.utilisateurs : [];
+  let cands = mailCite ? users.filter(u => norm(u.upn) === norm(mailCite[0])) : [];
+  if (!cands.length && mots.length) cands = users.filter(u => { const n = norm(u.nom) + " " + norm(u.upn); return mots.every(m => n.includes(m)); });
+  const candidats = cands.slice(0, 6).map(u => ({ upn: String(u.upn || "").toLowerCase(), nom: String(u.nom || "").replace(/\s+-\s+.*$/, ""), licences: u.licences || [], actif: u.actif !== false, derniereActivite: u.derniereActivite || null }));
+  const alertes = [];
+  if (!users.length) alertes.push("Pas de rapport de licences Microsoft 365 pour cet hôtel : saisissez l'adresse du compte.");
+  else if (!candidats.length) alertes.push("Aucun compte Microsoft 365 trouvé au nom de « " + f.nom + " » : saisissez l'adresse du compte.");
+  else if (candidats.length > 1) alertes.push(candidats.length + " comptes possibles : choisissez le bon.");
+  const dep = /^\d{4}-\d{2}-\d{2}$/.test(String(f.dateDepart || "")) ? f.dateDepart : null;
+  candidats.forEach(c => { if (dep && c.derniereActivite && c.derniereActivite.slice(0, 10) > dep) alertes.push("Le compte " + c.upn + " a encore été utilisé le " + c.derniereActivite.slice(0, 10).split("-").reverse().join("/") + ", après la date de départ (" + dep.split("-").reverse().join("/") + ") : vérifiez avec l'hôtel qu'il n'est pas partagé."); });
+  const garder = /conserv|garder|transf|redirig|partag|archiv|acc[eè]s/i.test(String(f.donnees || ""));
+  if (garder) alertes.push("L'hôtel veut garder les e-mails (« " + String(f.donnees).slice(0, 120) + " ») : convertissez d'abord la boîte en boîte partagée ou donnez l'accès, AVANT de retirer la licence (sinon la boîte est effacée 30 jours après).");
+  const proposition = { mode: "depart", nom: String(f.nom || "").trim(), poste: f.poste || "", dateDepart: dep, donnees: String(f.donnees || "").slice(0, 300), comptes: String(f.comptes || "").slice(0, 200),
+    candidats, cibleUpn: candidats.length === 1 ? candidats[0].upn : "", garderMails: garder, alertes };
+  await provMajFiche(env, t.id, { hotel_id: t.hotel_id || null, proposition, ad_lecture: null, ad_lu_le: null, ad_jeton: null, erreur: null, statut: "prete" });
+  await provPrevenirEquipe(env, t.id, "prête à valider", "Oscar a préparé le départ de <b>" + echapper(proposition.nom) + "</b> (" + echapper(proposition.cibleUpn || "compte à choisir") + ") : blocage de la connexion, fermeture des sessions et retrait des licences Microsoft 365. Ouvrez le ticket et répondez Oui / Non.").catch(() => {});
+  return { ok: true, statut: "prete", depart: true };
+}
 
 // Réinitialisation du mot de passe Windows : compte à retrouver dans l'AD (identifiant, adresse ou nom)
 function provIdentiteMdp(f) {
@@ -2564,6 +2596,12 @@ async function provPreparer(env, ticketId) {
   const reprise = estReprise(t);
   const mailSeul = estCreationMail(t);
   const mdp = !reprise && !mailSeul && estMdpWindows(t);
+  if (!reprise && !mailSeul && !mdp && estDepart(t)) {
+    const av = await provFiche(env, t.id);
+    if (av && av.decision) return { ok: false, erreur: "Une décision a déjà été prise sur cette fiche." };
+    if (!hotel) return { ok: false, erreur: "Ticket non rattaché à un établissement" };
+    return provPreparerDepart(env, t, hotel);
+  }
   if (!estArriveeNouveau(t) && !reprise && !mailSeul && !mdp) return { ok: false, erreur: "Ce ticket n'est pas une demande « Arrivée collaborateur » (nouveau compte ou reprise de poste) ni « Création adresse mail »." };
   const avant = await provFiche(env, t.id);
   if (avant && avant.decision) return { ok: false, erreur: "Une décision a déjà été prise sur cette fiche." };
@@ -2731,9 +2769,9 @@ async function provValider(env, body, auth) {
     const pris = await sbJson(env, `provisioning_fiches?ticket_id=eq.${t.id}&decision=is.null`, { method: "PATCH", headers: { Prefer: "return=representation" },
       body: JSON.stringify({ statut: "refusee", decision: { choix: "non", par: auth.nom, le: quand, motif }, maj_le: quand }) }).catch(() => null);
     if (!pris || !pris.length) return { status: 409, body: { error: "Une décision vient d'être prise sur cette fiche." } };
-    await ajouterNoteInterne(env, t, (fiche.proposition && fiche.proposition.mode === "mdp" ? "Réinitialisation du mot de passe refusée par " : "Création de compte refusée par ") + auth.nom + (motif ? " : " + motif : ""));
+    await ajouterNoteInterne(env, t, (fiche.proposition && fiche.proposition.mode === "mdp" ? "Réinitialisation du mot de passe refusée par " : fiche.proposition && fiche.proposition.mode === "depart" ? "Départ (suppression de compte) refusé par " : "Création de compte refusée par ") + auth.nom + (motif ? " : " + motif : ""));
     if (body.prevenir !== false && motif) {
-      await repondreAuClient(env, t, hotel, msgs, "Je suis Oscar, l'agent de DSI Hotel.\n\nVotre demande de " + (fiche.proposition && fiche.proposition.mode === "mdp" ? "réinitialisation de mot de passe" : "création de compte") + " n'a pas été retenue par notre équipe :\n" + motif);
+      await repondreAuClient(env, t, hotel, msgs, "Je suis Oscar, l'agent de DSI Hotel.\n\nVotre demande de " + (fiche.proposition && fiche.proposition.mode === "mdp" ? "réinitialisation de mot de passe" : fiche.proposition && fiche.proposition.mode === "depart" ? "suppression de compte" : "création de compte") + " n'a pas été retenue par notre équipe :\n" + motif);
       await provMajFiche(env, t.id, { client_prevenu: true });
     }
     return { status: 200, body: { ok: true, statut: "refusee" } };
@@ -2741,6 +2779,18 @@ async function provValider(env, body, auth) {
   if (body.choix !== "oui") return { status: 400, body: { error: "choix invalide" } };
 
   // Validation RH / direction obligatoire
+  // Départ (formulaire du portail, compte de l'hôtel authentifié) : pas de validation RH, le « Oui » du technicien suffit
+  if (fiche.proposition && fiche.proposition.mode === "depart") {
+    const adr = String(body.adresseMail || "").trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(adr)) return { status: 400, body: { error: "Adresse du compte Microsoft 365 invalide." } };
+    const act = body.actions || {};
+    if (!act.bloquer && !act.deconnecter && !act.retirerLicences) return { status: 400, body: { error: "Cochez au moins une action." } };
+    const res = await sbJson(env, `provisioning_fiches?ticket_id=eq.${t.id}&decision=is.null`, { method: "PATCH", headers: { Prefer: "return=representation" },
+      body: JSON.stringify({ decision: { choix: "oui", mode: "depart", par: auth.nom, le: quand, ad: false, mail: true, compte: { upn: adr, nomAffiche: fiche.proposition.nom || adr, actions: { bloquer: !!act.bloquer, deconnecter: !!act.deconnecter, retirerLicences: !!act.retirerLicences } } }, statut: "en_creation", maj_le: quand }) }).catch(() => null);
+    if (!res || !res.length) return { status: 409, body: { error: "Une décision vient d'être prise sur cette fiche par quelqu'un d'autre." } };
+    await ajouterNoteInterne(env, t, "Départ validé par " + auth.nom + " — compte Microsoft 365 " + adr + " : " + [act.bloquer ? "blocage de la connexion" : "", act.deconnecter ? "fermeture des sessions" : "", act.retirerLicences ? "retrait des licences" : ""].filter(Boolean).join(", ") + ".");
+    return { status: 200, body: { ok: true, mail: true } };
+  }
   const v = await sbJson(env, `ticket_validations?ticket_id=eq.${t.id}&select=status,validateur_email&order=created_at.desc&limit=1`).catch(() => []);
   const fT = provFormulaire(t);
   // Demande reçue par mail (remplie par Oscar) : pas de circuit de validation du portail ; le technicien atteste
@@ -3068,6 +3118,24 @@ async function provFinaliser(env, ticketId) {
   const l = ["Je suis Oscar, l'agent de DSI Hotel.", ""];
   const reprise = d.mode === "reprise";
   const ancienNom = reprise ? ((d.compte && (d.compte.ancienNom || d.compte.cibleSam)) || f.compteAModifier || "l'ancien collaborateur") : "";
+  if (d.mode === "depart") {
+    const nomD = d.compte.nomAffiche || d.compte.upn;
+    const et = (m && Array.isArray(m.etapes)) ? m.etapes : [];
+    const fait = et.filter(e => e.ok).map(e => e.etape);
+    if (mailOk) {
+      l.push("Le départ de " + nomD + " a été pris en compte pour le compte Microsoft 365 " + (m.upn || d.compte.upn) + " :");
+      fait.forEach(x => l.push("- " + x));
+      if (d.compte.actions && d.compte.actions.retirerLicences) l.push("", "La boîte mail est conservée 30 jours par Microsoft après le retrait de la licence (récupérable pendant ce délai), puis effacée définitivement. Si vous souhaitez finalement garder ses e-mails, répondez à ce message avant ce délai.");
+      if (et.some(e => !e.ok)) l.push("", "Un point reste à terminer par un technicien DSI Hotel.");
+    } else l.push("Le départ de " + nomD + " n'a pas pu être traité automatiquement dans Microsoft 365 ; un technicien DSI Hotel s'en occupe.");
+    const corpsD = l.join("\n");
+    const envoiD = await repondreAuClient(env, t, hotel, msgs, corpsD).catch(e => ({ emailOk: false, emailErreur: String(e) }));
+    const ok = mailOk && !et.some(e => !e.ok);
+    await provMajFiche(env, ticketId, { statut: ok ? "terminee" : "partielle" });
+    await ajouterNoteInterne(env, t, "Départ " + (ok ? "traité" : "à terminer") + " — " + (d.compte.upn || "") + (mailOk ? "" : " : " + ((m && m.erreur) || "?")) + (envoiD && envoiD.emailOk === false ? " — ⚠ email au demandeur non parti" : ""));
+    await provPrevenirEquipe(env, ticketId, ok ? "terminé" : "à reprendre", "<p>" + texteVersHtml(corpsD) + "</p>" + (ok ? "<p>Pensez à fermer le ticket.</p>" : "<p><b>À reprendre :</b> " + echapper(et.filter(e => !e.ok).map(e => e.etape + (e.detail ? " — " + e.detail : "")).join(" ; ") || (m && m.erreur) || "voir la note interne") + "</p>"));
+    return { statut: ok ? "terminee" : "partielle" };
+  }
   if (d.mode === "mdp") {
     const sess = ((ad && ad.netbios) ? ad.netbios + "\\" : "") + d.compte.sam;
     const lm = Math.max(parseInt((fiche.ad_lecture || {}).mdpLongueurMin, 10) || 0, 8);
@@ -3171,6 +3239,11 @@ async function routeProvFiche(env, body) {
     provMemo(env, t.hotel_id),
   ]);
   const reprise = estReprise(t);
+  if (estDepart(t)) {
+    const tn = t.hotel_id ? await sbJson(env, `m365_tenants?hotel_id=eq.${t.hotel_id}&select=nom,provisioning_actif`).catch(() => []) : [];
+    return { status: 200, body: { concerne: true, type: "depart", fiche, hotel: (hs && hs[0]) || null, reste: [], memo, validation: null,
+      tenantM365: (tn || []).find(x => x.provisioning_actif) || (tn || [])[0] || null } };
+  }
   if (estMdpWindows(t)) {
     const v = await sbJson(env, `ticket_validations?ticket_id=eq.${t.id}&select=status,validateur_email&order=created_at.desc&limit=1`).catch(() => []);
     const tn = t.hotel_id ? await sbJson(env, `m365_tenants?hotel_id=eq.${t.hotel_id}&select=nom,provisioning_actif`).catch(() => []) : [];

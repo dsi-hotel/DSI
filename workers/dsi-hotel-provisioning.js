@@ -792,6 +792,66 @@ async function routeMdpM365(env, body, admin) {
   return json({ success: true, statut, upn: u.userPrincipalName || adresse, nom: u.displayName || "", motDePasse, etapes });
 }
 
+// ---------------------------------------------------------------------------
+// Départ d'un collaborateur (formulaire « Suppression de compte », messagerie) : au « Oui » d'un technicien (MFA),
+// bloque la connexion (comptes cloud), ferme les sessions ouvertes et retire les licences Microsoft 365.
+// Jamais un compte réservé ou à rôle d'administration. La boîte n'est pas supprimée : Microsoft la garde 30 jours
+// après le retrait de la licence (récupérable), puis l'efface.
+// ---------------------------------------------------------------------------
+async function routeDepartM365(env, body, admin) {
+  if (admin.aal !== "aal2") return json({ error: "Double authentification requise." }, 403);
+  const ctx = await contexteTicket(env, body.ticketId);
+  const { ticket, form, tenant } = ctx;
+  if (form.template !== "suppression") return json({ error: "Ce ticket n'est pas une demande « Suppression de compte »." }, 400);
+  if (!tenant) return json({ error: "Aucun tenant Microsoft 365 géré par DSI Hotel n'est rattaché à cet établissement." }, 409);
+  if (!tenant.provisioning_actif) return json({ error: "Les modifications de comptes ne sont pas activées pour cet établissement (Pilotage → Sécurité Microsoft → Établissements)." }, 409);
+  const tid = tenant.tenant_id;
+  const adresse = String(body.adresse || "").toLowerCase().trim();
+  if (!/^[a-z0-9._%+'-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(adresse)) return json({ error: "Adresse du compte invalide." }, 400);
+  if (RE_COMPTE_PROTEGE_M365.test(adresse.split("@")[0])) return json({ error: "Compte réservé (administration / service) : refusé." }, 400);
+  const u = await trouverUtilisateur(env, tid, adresse);
+  if (!u) return json({ error: "Aucun compte Microsoft 365 « " + adresse + " » dans le tenant de l'hôtel." }, 404);
+  const roles = await graph(env, tid, "GET", `/users/${u.id}/memberOf/microsoft.graph.directoryRole?$select=displayName`);
+  if (!roles.ok) return json({ error: erreurPermission(roles, "Vérification des rôles du compte") + " — refusé par sécurité." }, 502);
+  if ((roles.data.value || []).length) return json({ error: "Ce compte a un rôle d'administration Microsoft 365 (" + roles.data.value.map(r => r.displayName).join(", ") + ") : refusé." }, 400);
+  const d = await graph(env, tid, "GET", `/users/${u.id}?$select=id,displayName,userPrincipalName,accountEnabled,onPremisesSyncEnabled,assignedLicenses`);
+  if (!d.ok) return json({ error: erreurPermission(d, "Lecture du compte") }, 502);
+  const etapes = [];
+  if (body.bloquer !== false) {
+    if (d.data.onPremisesSyncEnabled) etapes.push({ etape: "Connexion non bloquée ici : compte synchronisé avec l'AD (à désactiver dans l'AD)", ok: false });
+    else if (d.data.accountEnabled === false) etapes.push({ etape: "Connexion déjà bloquée", ok: true });
+    else { const b = await graph(env, tid, "PATCH", `/users/${u.id}`, { accountEnabled: false }); etapes.push({ etape: "Connexion bloquée", ok: b.ok, detail: b.ok ? "" : erreurPermission(b, "Blocage de la connexion") }); }
+  }
+  if (body.deconnecter !== false) {
+    const rv = await graph(env, tid, "POST", `/users/${u.id}/revokeSignInSessions`);
+    etapes.push({ etape: "Sessions ouvertes fermées (téléphones, Outlook, webmail)", ok: rv.ok, detail: rv.ok ? "" : erreurPermission(rv, "Fermeture des sessions") });
+  }
+  let retirees = [];
+  if (body.retirerLicences !== false) {
+    const skus = (d.data.assignedLicenses || []).map(l => l.skuId).filter(Boolean);
+    if (!skus.length) etapes.push({ etape: "Aucune licence attribuée", ok: true });
+    else {
+      const noms = await graph(env, tid, "GET", "/subscribedSkus?$select=skuId,skuPartNumber");
+      const nomDe = id => { const x = noms.ok ? (noms.data.value || []).find(v => v.skuId === id) : null; return x ? x.skuPartNumber : id; };
+      const r = await graph(env, tid, "POST", `/users/${u.id}/assignLicense`, { addLicenses: [], removeLicenses: skus });
+      retirees = skus.map(nomDe);
+      etapes.push({ etape: "Licence(s) retirée(s) : " + retirees.join(", "), ok: r.ok, detail: r.ok ? "" : erreurPermission(r, "Retrait des licences") + " (licence attribuée par un groupe ?)" });
+    }
+  }
+  const statut = etapes.every(e => e.ok) ? "ok" : etapes.some(e => e.ok) ? "partiel" : "echec";
+  await sbInsert(env, "m365_provisionings", {
+    ticket_id: String(ticket.id), reference: ticket.reference || null, hotel_id: ticket.hotel_id ? String(ticket.hotel_id) : null,
+    tenant_id: tid, upn: u.userPrincipalName || adresse, user_id_entra: u.id, licence: retirees.join(", ") || null, groupes: [], mfa_tel: null,
+    statut, details: { mode: "depart", adresse, nom: u.displayName, etapes, synchro: !!d.data.onPremisesSyncEnabled }, cree_par: admin.nom,
+  });
+  const quand = new Date().toLocaleString("fr-FR", { timeZone: "Europe/Paris" });
+  const lignes = [(statut === "ok" ? "✅" : "⚠️") + " DÉPART — COMPTE MICROSOFT 365", "Compte : " + (u.displayName || "") + " (" + (u.userPrincipalName || adresse) + ")"];
+  etapes.forEach(e => lignes.push((e.ok ? "✓ " : "✗ ") + e.etape + (e.ok || !e.detail ? "" : " — " + e.detail)));
+  lignes.push("Par " + admin.nom + " le " + quand + ".");
+  await sbInsert(env, "ticket_messages", { ticket_id: ticket.id, sender_role: "admin", sender_name: "Départ Microsoft 365", body: lignes.join("\n") });
+  return json({ success: statut !== "echec", statut, upn: u.userPrincipalName || adresse, nom: u.displayName || "", etapes, synchro: !!d.data.onPremisesSyncEnabled, licences: retirees });
+}
+
 const app = {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -810,6 +870,7 @@ const app = {
       if (url.pathname === "/provisioning/creer") return await routeCreer(env, body, admin);
       if (url.pathname === "/provisioning/reprendre") return await routeReprendre(env, body, admin);
       if (url.pathname === "/provisioning/mdp-m365") return await routeMdpM365(env, body, admin);
+      if (url.pathname === "/provisioning/depart-m365") return await routeDepartM365(env, body, admin);
       return json({ error: "Route inconnue" }, 404);
     } catch (e) {
       return json({ error: String((e && e.message) || e) }, 500);

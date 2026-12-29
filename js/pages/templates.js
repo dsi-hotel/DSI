@@ -18,6 +18,7 @@ function Page_templates(ctx) {
         creationmail: ["Une adresse mail à créer", "Boîte nominative, boîte partagée ou adresse supplémentaire"],
         suppression: ["Une personne quitte l'hôtel", "Désactiver ou supprimer son compte"],
         modifmail: ["Un compte ou un mot de passe à changer", "Messagerie, session Windows, nom affiché"],
+        mfa: ["Un nouveau téléphone pour la double authentification", "Changer le numéro qui reçoit les codes de connexion de la boîte mail"],
         installation: ["Un programme à installer", "Sur un ou plusieurs ordinateurs, au créneau souhaité"],
       };
       // Délai d'après la priorité de la demande (grille de priorités du support)

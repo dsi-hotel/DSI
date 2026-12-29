@@ -390,6 +390,20 @@ function App() {
       ],
     },
     {
+      key: "mfa", icon: "\uD83D\uDCF1", titre: "Nouveau téléphone pour la double authentification (MFA)",
+      desc: "Changer le numéro de téléphone qui reçoit les codes de connexion d'une boîte mail Microsoft 365.",
+      cat: "Problème Mot de Passe", prio: "Moyenne",
+      champs: [
+        { k: "nom", label: "Nom et prénom du collaborateur", req: true },
+        { k: "compte", label: "Adresse mail concernée", req: true },
+        { k: "raison", label: "Pourquoi ?", type: "radio", options: ["Nouveau téléphone", "Téléphone perdu ou volé", "Changement de numéro", "Autre"], req: true },
+        { k: "telMfa", label: "Nouveau numéro de téléphone pour le MFA", type: "tel", req: true },
+        { k: "ancienTel", label: "Ancien numéro (s'il est connu)", type: "tel" },
+        { k: "remarque", label: "Remarque / précision", type: "textarea" },
+        { k: "validateurEmail", label: "Email du validateur (RH / direction)", type: "validation", req: true },
+      ],
+    },
+    {
       key: "installation", icon: "\uD83D\uDCBF", titre: "Demande Installation Programme",
       desc: "Installation d'une application sur un ou plusieurs ordinateurs, à un créneau souhaité.",
       cat: "Installation logiciel", prio: "Moyenne",

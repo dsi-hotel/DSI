@@ -97,7 +97,7 @@ function Page_tickets_admin(ctx) {
       !openTicketId && (() => {
         const ico = (d) => React.createElement('svg', { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" }, React.createElement('path', { d }));
         const cartes = [
-          { v: "backup", nb: nbBackupTk, lib: "Alertes sauvegarde", alerte: true, d: "M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 7v10c0 1.7 3.6 3 8 3s8-1.3 8-3V7M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" },
+          // « Alertes sauvegarde » retirée (déc. 2026) : les sauvegardes se suivent sur la page Sauvegardes
           { v: "sheraton", nb: nbSheraton, lib: "Sheraton", alerte: false, d: "M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6" },
           { v: "notifications", nb: nbNotif, lib: "Notifications (fermées chaque heure)", alerte: false, d: "M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0" },
         ];
@@ -110,10 +110,7 @@ function Page_tickets_admin(ctx) {
         return React.createElement('div', { style: { display: "flex", flexDirection: "column", gap: 12, marginBottom: 14 } },
           // Bandeau compteurs — présentation B : infos discrètes à gauche, bloc « sauvegardes + tickets » à droite
           (() => {
-            const cBackup = cartes.find(c => c.v === "backup");
-            const infos = cartes.filter(c => c.v !== "backup");
-            const rougeB = cBackup.nb > 0;
-            const actifB = ticketFilter === "backup";
+            const infos = cartes;
             const libFiltre = (filtres.find(f => f[0] === ticketFilter) || [null, null])[1] || (cartes.find(c => c.v === ticketFilter) || {}).lib;
             const libTickets = rechercheActive ? "Résultats de recherche" : (ticketFilter === "open" ? "Tickets ouverts" : (libFiltre || "Tickets"));
             // (mobile, présentation A) pastilles compactes au lieu des gros compteurs
@@ -144,12 +141,6 @@ function Page_tickets_admin(ctx) {
               ),
               // Droite : bloc sauvegardes + nombre de tickets en grand
               React.createElement('div', { style: { display: "flex", alignItems: "stretch", background: "white", border: "1px solid #E2E4EE", borderRadius: 12, overflow: "hidden", flexShrink: 0, width: isMobile ? "100%" : "auto" } },
-                React.createElement('button', { "data-no-invert": rougeB ? "1" : undefined, onClick: () => setTicketFilter(actifB ? "open" : "backup"), title: actifB ? "Revenir aux tickets ouverts" : "Afficher : " + cBackup.lib,
-                  style: { flex: isMobile ? 1 : "none", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 4, padding: "10px 22px", background: actifB ? "#FFF5F5" : (rougeB ? "#FFFAFA" : "white"), border: "none", borderRight: "1px solid #E2E4EE", boxShadow: actifB ? "inset 0 0 0 2px #C53030" : "none", cursor: "pointer", fontFamily: "inherit" } },
-                  React.createElement('span', { style: { display: "inline-flex", alignItems: "center", gap: 7, fontSize: 24, fontWeight: 700, lineHeight: 1, color: rougeB ? "#C53030" : "#1A1A3E" } },
-                    React.createElement('span', { style: { display: "inline-flex", color: rougeB ? "#C53030" : "#888" } }, ico(cBackup.d)), cBackup.nb),
-                  React.createElement('span', { style: { fontSize: 12, color: rougeB ? "#C53030" : "#555", whiteSpace: "nowrap" } }, "Alertes sauvegarde")
-                ),
                 React.createElement('button', { onClick: () => setTicketFilter("open"), title: (rtOk ? "Alertes temps réel actives" : "Connexion temps réel inactive : actualisez la page") + (ticketFilter !== "open" ? " — cliquer pour revenir aux tickets ouverts" : ""),
                   style: { flex: isMobile ? 1 : "none", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 4, padding: "8px 30px", minWidth: 150, background: "white", border: "none", cursor: ticketFilter === "open" ? "default" : "pointer", fontFamily: "inherit" } },
                   React.createElement('span', { style: { fontSize: 44, fontWeight: 800, lineHeight: 1, color: "#1A1A3E" } }, list.length),

@@ -3029,7 +3029,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
       const f = d.fiche;
       if (d.type === "mdp") {
         const p = (f && f.proposition) || d.propositionInitiale || {};
-        setAdForm(prev => (prev && prev.ticketId === ticketId && prev.mdp && prev.luLe === (f && f.ad_lu_le)) ? prev : { ticketId, mdp: true, luLe: f && f.ad_lu_le, cibleSam: p.cibleSam || "", changer: true, ad: (p.faireMdp !== false && !(p.faireMail && !p.faireNom && !(f && f.ad_lecture))) || !!p.faireNom, faireMdp: p.faireMdp !== false, faireNom: !!p.faireNom, nomAffiche: p.nouveauNomAffiche || "", faireMail: !!p.faireMail, adresseMail: p.adresseMail || "", deconnecter: true });
+        setAdForm(prev => (prev && prev.ticketId === ticketId && prev.mdp && prev.luLe === (f && f.ad_lu_le)) ? prev : { ticketId, mdp: true, luLe: f && f.ad_lu_le, cibleSam: p.cibleSam || "", changer: true, ad: (p.faireMdp !== false && !(p.faireMail && !p.faireNom && !(f && f.ad_lecture))) || !!p.faireNom || !!p.basculerAd, faireMdp: p.faireMdp !== false || !!p.basculerAd, faireNom: !!p.faireNom, nomAffiche: p.nouveauNomAffiche || "", faireMail: !!p.faireMail && !p.basculerAd, adresseMail: p.adresseMail || "", deconnecter: true });
       } else if (d.type === "reprise") {
         const p = (f && f.proposition) || d.propositionInitiale || {};
         setAdForm(prev => (prev && prev.ticketId === ticketId && prev.reprise && prev.luLe === (f && f.ad_lu_le)) ? prev : {
@@ -3569,11 +3569,11 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
     const R = provResultat && provResultat.ticketId === t.id ? provResultat : null;
     const modale = R && React.createElement('div', { style: { position: "fixed", inset: 0, background: "rgba(15,15,36,.6)", zIndex: 1200, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 } },
       React.createElement('div', { style: { background: "white", borderRadius: 12, padding: 22, width: 540, maxWidth: "100%", maxHeight: "90vh", overflowY: "auto", boxShadow: "0 12px 40px rgba(0,0,0,.3)" } },
-        React.createElement('div', { style: { fontSize: 16, fontWeight: 700, color: R.statut === "ok" ? "#256029" : "#B7791F", marginBottom: 10 } }, R.statut === "ok" ? (R.mdp ? "✅ Réinitialisation lancée" : R.reprise ? "✅ Reprise lancée" : "✅ Création lancée") : (R.reprise ? "⚠️ Reprise partielle — à reprendre" : "⚠️ Création partielle — à reprendre")),
+        React.createElement('div', { style: { fontSize: 16, fontWeight: 700, color: R.statut === "ok" ? "#256029" : "#B7791F", marginBottom: 10 } }, R.statut === "ok" ? (R.mdp ? "✅ Réinitialisation lancée" : R.reprise ? "✅ Reprise lancée" : "✅ Création lancée") : (R.mdp ? (R.motDePasse ? "⚠️ Modification partielle — à reprendre" : "❌ Modification non faite") : R.reprise ? "⚠️ Reprise partielle — à reprendre" : "⚠️ Création partielle — à reprendre")),
         R.ad && React.createElement('div', { style: { fontSize: 13, color: "#333", marginBottom: 4 } }, "Compte Windows : ", React.createElement('b', null, R.ad.sam), (R.ad.upn ? " (" + R.ad.upn + ")" : "") + (R.mdp ? " — nouveau mot de passe" : R.reprise && R.ad.ancien ? " — ex " + R.ad.ancien + ", renommage" : " — création") + " en cours sur " + R.ad.serveur + ", résultat dans le fil du ticket d'ici 1 à 2 min."),
         R.m365 && React.createElement('div', { style: { fontSize: 13, color: "#333", marginBottom: 4 } }, R.reprise ? "Compte Microsoft 365 : " : "Boîte mail : ", React.createElement('b', null, R.m365.upn), R.m365.licence ? " — " + R.m365.licence : ""),
-        R.m365Err && note("❌ " + (R.reprise ? "Microsoft 365 non traité : " : "Boîte mail non créée : ") + R.m365Err, "#C53030", "#FDECEC"),
-        React.createElement('div', { style: { background: "#FFFBEB", border: "1px solid #F0D98A", borderRadius: 8, padding: "12px 14px", margin: "12px 0" } },
+        R.m365Err && note("❌ " + (R.reprise ? "Microsoft 365 non traité : " : R.mdp ? "Mot de passe de la boîte non changé : " : "Boîte mail non créée : ") + R.m365Err, "#C53030", "#FDECEC"),
+        R.motDePasse && React.createElement('div', { style: { background: "#FFFBEB", border: "1px solid #F0D98A", borderRadius: 8, padding: "12px 14px", margin: "12px 0" } },
           React.createElement('div', { style: { fontSize: 11, fontWeight: 700, color: "#8A6D1F", textTransform: "uppercase", marginBottom: 6 } }, "Mot de passe provisoire" + (R.ad && R.m365 ? " (Windows et messagerie)" : "")),
           React.createElement('div', { style: { display: "flex", alignItems: "center", gap: 10 } },
             React.createElement('code', { style: { fontSize: 18, fontWeight: 700, letterSpacing: 1, color: "#1a1a3e", userSelect: "all", flex: 1, wordBreak: "break-all" } }, R.motDePasse),
@@ -3587,7 +3587,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
         R.m365 && R.m365.aFaireManuellement && note("À faire dans Exchange (listes de distribution / boîtes partagées demandées par l'hôtel) : " + R.m365.aFaireManuellement, "#5A4A00", "#FFF6D6"),
         React.createElement('div', { style: { fontSize: 11.5, color: "#888", marginBottom: 14 } }, "Oscar répond au demandeur (sans le mot de passe) dès que tout est revenu, et prévient l'équipe."),
         React.createElement('div', { style: { display: "flex", justifyContent: "flex-end" } },
-          React.createElement('button', { onClick: () => setProvResultat(null), style: { padding: "9px 18px", background: "#1F4E8C", border: "none", color: "white", borderRadius: 7, fontSize: 12.5, fontWeight: 600, cursor: "pointer" } }, "J'ai noté le mot de passe")
+          React.createElement('button', { onClick: () => setProvResultat(null), style: { padding: "9px 18px", background: "#1F4E8C", border: "none", color: "white", borderRadius: 7, fontSize: 12.5, fontWeight: 600, cursor: "pointer" } }, R.motDePasse ? "J'ai noté le mot de passe" : "Fermer")
         )
       )
     );

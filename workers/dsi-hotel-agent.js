@@ -2234,14 +2234,20 @@ function provPropositionMdp(fiche, lecture, t) {
   const parSam = an.sam ? cibles.filter(c => c.sam.toLowerCase() === an.sam.toLowerCase()) : [];
   const parMail = an.mail ? cibles.filter(c => [c.mail, c.upn].map(x => String(x || "").toLowerCase()).includes(an.mail)) : [];
   let cible = parSam.length === 1 ? parSam[0] : parMail.length === 1 ? parMail[0] : (cibles.length === 1 ? cibles[0] : null);
-  if (!cibles.length) alertes.push("Aucun compte trouvé dans l'AD pour « " + (id.compteDemande || an.libelle || "?") + " » : vérifiez l'identifiant, ou traitez la demande à la main.");
+  const mailSeul = !!id.faireMail && id.faireMdp === false && !id.faireNom;
+  if (!cibles.length && !mailSeul) alertes.push("Aucun compte trouvé dans l'AD pour « " + (id.compteDemande || an.libelle || "?") + " » : vérifiez l'identifiant, ou traitez la demande à la main.");
   else if (!cible) alertes.push(cibles.length + " comptes possibles : choisissez celui dont le mot de passe doit être réinitialisé.");
   if (cible && cible.protege) { alertes.push("Le compte " + cible.sam + " est un compte protégé (administration) : réinitialisation refusée."); cible = null; }
   if (cible && cible.actif === false) alertes.push("Le compte " + cible.sam + " est désactivé : il ne sera PAS réactivé (à voir avec l'hôtel).");
-  if (cible && cible.synchro) alertes.push("Compte synchronisé avec Microsoft 365 (Entra Connect) : le nouveau mot de passe servira aussi pour la messagerie après synchronisation (si la synchronisation des mots de passe est active).");
+  let basculerAd = false;
+  if (cible && cible.synchro && id.faireMail) {
+    basculerAd = true;
+    alertes.push("La boîte " + (id.adresseMail || cible.upn || "") + " est synchronisée avec l'AD (compte " + cible.sam + ") : son mot de passe se change dans l'AD. La réinitialisation du mot de passe Windows est cochée à la place ; la messagerie suivra après la synchronisation (jusqu'à 30 min).");
+  } else if (cible && cible.synchro) alertes.push("Compte synchronisé avec Microsoft 365 (Entra Connect) : le nouveau mot de passe servira aussi pour la messagerie après synchronisation (si la synchronisation des mots de passe est active).");
+  if (mailSeul && !cible) cible = null;
   const demandeur = String((t && t.contact_email) || "").toLowerCase();
   if (id.validateur && demandeur && id.validateur === demandeur) alertes.push("Le validateur (" + id.validateur + ") est aussi le demandeur : accepté s'il s'agit de la direction ou du RH de l'hôtel.");
-  return Object.assign({}, id, { mode: "mdp", cibles, cibleSam: cible ? cible.sam : "", alertes });
+  return Object.assign({}, id, { mode: "mdp", cibles, cibleSam: cible ? cible.sam : "", alertes, basculerAd });
 }
 
 // Identité calculée depuis le formulaire (avant toute lecture de l'AD)
@@ -2570,8 +2576,15 @@ async function provPreparer(env, ticketId) {
     await provMajFiche(env, t.id, { ...base, proposition: { ...id, mode: "mail_seul" }, statut: "sans_ad", erreur: "Création d'adresse mail seule : pas de compte Windows à créer." });
     return { ok: true, statut: "sans_ad", mailSeul: true };
   }
-  // Mot de passe de messagerie seul : pas de lecture de l'AD, la fiche est prête (le changement se fait dans Microsoft 365)
-  if (mdp && id.faireMail && !id.faireMdp && !id.faireNom) {
+  // Mot de passe de messagerie seul : si l'hôtel a un AD (lecture activée et DC trouvé), on lit l'AD pour savoir si la
+  // boîte est synchronisée (son mot de passe se change alors dans l'AD) ; sinon la fiche est prête tout de suite.
+  const mailSeulMdp = mdp && id.faireMail && !id.faireMdp && !id.faireNom;
+  let adPourMail = false;
+  if (mailSeulMdp) {
+    const h0 = await sbJson(env, `hotels?id=eq.${hotel.id}&select=provisioning_ad`).catch(() => null);
+    if (h0 && h0[0] && h0[0].provisioning_ad) { const c0 = await provDc(env, hotel).catch(() => ({})); adPourMail = !!(c0 && c0.dc); }
+  }
+  if (mailSeulMdp && !adPourMail) {
     await provMajFiche(env, t.id, { ...base, statut: "prete" });
     await provPrevenirEquipe(env, t.id, "prête à valider", "Oscar a préparé le changement du mot de passe de la boîte Microsoft 365 <b>" + echapper(id.adresseMail || id.compteDemande || "?") + "</b>. Vérifiez la validation RH / direction, puis ouvrez le ticket et répondez Oui / Non.").catch(() => {});
     return { ok: true, statut: "prete", mailSeul: true };
@@ -2635,7 +2648,7 @@ async function provRetour(env, ligne) {
       const tk = (await sbJson(env, `tickets?id=eq.${ticketId}&select=contact_email`).catch(() => [])) || [];
       const propM = provPropositionMdp(fiche, lecture, tk[0]);
       await provMajFiche(env, ticketId, { statut: "prete", ad_lecture: lecture, ad_lu_le: new Date().toISOString(), proposition: propM, erreur: null });
-      await provPrevenirEquipe(env, ticketId, "prête à valider", "Oscar a préparé " + (propM.faireMdp === false ? "le changement du nom affiché" : "la réinitialisation du mot de passe Windows") + " du compte <b>" + echapper(propM.cibleSam || "?") + "</b> (" + echapper(propM.nomAffiche || "") +
+      await provPrevenirEquipe(env, ticketId, "prête à valider", "Oscar a préparé " + (propM.basculerAd ? "le changement du mot de passe de la boîte " + echapper(propM.adresseMail || "") + " (synchronisée avec l'AD : il se fait par la session Windows)" : propM.faireMail && propM.faireMdp === false && !propM.faireNom ? "le changement du mot de passe de la boîte " + echapper(propM.adresseMail || "") + " (compte Microsoft 365 non synchronisé)" : propM.faireMdp === false ? "le changement du nom affiché" : "la réinitialisation du mot de passe Windows") + " du compte <b>" + echapper(propM.cibleSam || "?") + "</b> (" + echapper(propM.nomAffiche || "") +
         ") à partir de l'AD de " + echapper(r.serveur || "") + ". Vérifiez la validation RH / direction, puis ouvrez le ticket et répondez Oui / Non.");
       return;
     }

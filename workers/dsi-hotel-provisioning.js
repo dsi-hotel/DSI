@@ -852,6 +852,67 @@ async function routeDepartM365(env, body, admin) {
   return json({ success: statut !== "echec", statut, upn: u.userPrincipalName || adresse, nom: u.displayName || "", etapes, synchro: !!d.data.onPremisesSyncEnabled, licences: retirees });
 }
 
+// ---------------------------------------------------------------------------
+// Nouveau téléphone pour la double authentification (formulaire « Nouveau téléphone pour la double authentification »,
+// ou demande par mail préparée par Oscar). Au « Oui » d'un technicien (MFA), après la validation RH / direction :
+// remplace le numéro « mobile » du compte ; si le téléphone est perdu ou volé, retire aussi l'appli Authenticator
+// et ferme les sessions ouvertes. Jamais un compte réservé ou à rôle d'administration.
+// ---------------------------------------------------------------------------
+async function routeMfaM365(env, body, admin) {
+  if (admin.aal !== "aal2") return json({ error: "Double authentification requise." }, 403);
+  const ctx = await contexteTicket(env, body.ticketId);
+  const { ticket, form, tenant, validation } = ctx;
+  if (form.template !== "mfa") return json({ error: "Ce ticket n'est pas une demande « Nouveau téléphone pour la double authentification »." }, 400);
+  const valide = validation && validation.status === "validated";
+  if (!valide && !(form.prepare_par_oscar === true && body.rhConfirme === true)) return json({ error: form.prepare_par_oscar ? "Cochez « Validation RH / direction reçue »." : "La demande n'est pas encore validée par le RH / la direction." }, 400);
+  if (!tenant) return json({ error: "Aucun tenant Microsoft 365 géré par DSI Hotel n'est rattaché à cet établissement." }, 409);
+  if (!tenant.provisioning_actif) return json({ error: "Les modifications de comptes ne sont pas activées pour cet établissement (Pilotage → Sécurité Microsoft → Établissements)." }, 409);
+  const tid = tenant.tenant_id;
+  const adresse = String(body.adresse || "").toLowerCase().trim();
+  if (!/^[a-z0-9._%+'-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(adresse)) return json({ error: "Adresse du compte invalide." }, 400);
+  if (RE_COMPTE_PROTEGE_M365.test(adresse.split("@")[0])) return json({ error: "Compte réservé (administration / service) : refusé." }, 400);
+  const tel = normaliserTel(body.tel);
+  if (!tel) return json({ error: "Numéro de téléphone invalide (format international attendu, ex. +33 6 12 34 56 78)." }, 400);
+  const u = await trouverUtilisateur(env, tid, adresse);
+  if (!u) return json({ error: "Aucun compte Microsoft 365 « " + adresse + " » dans le tenant de l'hôtel." }, 404);
+  const roles = await graph(env, tid, "GET", `/users/${u.id}/memberOf/microsoft.graph.directoryRole?$select=displayName`);
+  if (!roles.ok) return json({ error: erreurPermission(roles, "Vérification des rôles du compte") + " — refusé par sécurité." }, 502);
+  if ((roles.data.value || []).length) return json({ error: "Ce compte a un rôle d'administration Microsoft 365 (" + roles.data.value.map(r => r.displayName).join(", ") + ") : refusé." }, 400);
+  const etapes = [];
+  const pm = await graph(env, tid, "GET", `/users/${u.id}/authentication/phoneMethods`);
+  if (!pm.ok) return json({ error: erreurPermission(pm, "Lecture des téléphones MFA") + " — l'application doit avoir la permission UserAuthenticationMethod.ReadWrite.All dans ce tenant." }, 502);
+  const mobile = (pm.data.value || []).find(x => x.phoneType === "mobile");
+  if (mobile && String(mobile.phoneNumber || "").replace(/\s/g, "") === tel.replace(/\s/g, "")) etapes.push({ etape: "Ce numéro était déjà le téléphone MFA du compte", ok: true });
+  else {
+    const r = mobile
+      ? await graph(env, tid, "PATCH", `/users/${u.id}/authentication/phoneMethods/${mobile.id}`, { phoneNumber: tel, phoneType: "mobile" })
+      : await graph(env, tid, "POST", `/users/${u.id}/authentication/phoneMethods`, { phoneNumber: tel, phoneType: "mobile" });
+    etapes.push({ etape: "Téléphone MFA " + (mobile ? "remplacé" : "ajouté") + " : " + tel, ok: r.ok, detail: r.ok ? "" : erreurPermission(r, "Enregistrement du téléphone MFA") });
+  }
+  if (body.perdu === true) {
+    const am = await graph(env, tid, "GET", `/users/${u.id}/authentication/microsoftAuthenticatorMethods`);
+    if (am.ok) {
+      let n = 0, ko = [];
+      for (const m of (am.data.value || [])) { const d = await graph(env, tid, "DELETE", `/users/${u.id}/authentication/microsoftAuthenticatorMethods/${m.id}`); if (d.ok) n++; else ko.push(d.erreur || "erreur"); }
+      etapes.push({ etape: "Appli Authenticator de l'ancien téléphone retirée (" + n + ")", ok: !ko.length, detail: ko.join(", ") });
+    } else etapes.push({ etape: "Appli Authenticator de l'ancien téléphone", ok: false, detail: erreurPermission(am, "Lecture des applis Authenticator") });
+    const rv = await graph(env, tid, "POST", `/users/${u.id}/revokeSignInSessions`);
+    etapes.push({ etape: "Sessions ouvertes fermées (l'ancien téléphone est déconnecté)", ok: rv.ok, detail: rv.ok ? "" : erreurPermission(rv, "Fermeture des sessions") });
+  }
+  const statut = etapes.every(e => e.ok) ? "ok" : etapes.some(e => e.ok) ? "partiel" : "echec";
+  await sbInsert(env, "m365_provisionings", {
+    ticket_id: String(ticket.id), reference: ticket.reference || null, hotel_id: ticket.hotel_id ? String(ticket.hotel_id) : null,
+    tenant_id: tid, upn: u.userPrincipalName || adresse, user_id_entra: u.id, licence: null, groupes: [], mfa_tel: tel,
+    statut, details: { mode: "mfa", adresse, nom: u.displayName, etapes }, cree_par: admin.nom,
+  });
+  const quand = new Date().toLocaleString("fr-FR", { timeZone: "Europe/Paris" });
+  const lignes = [(statut === "ok" ? "✅" : "⚠️") + " TÉLÉPHONE MFA CHANGÉ", "Compte : " + (u.displayName || "") + " (" + (u.userPrincipalName || adresse) + ")"];
+  etapes.forEach(e => lignes.push((e.ok ? "✓ " : "✗ ") + e.etape + (e.ok || !e.detail ? "" : " — " + e.detail)));
+  lignes.push("Par " + admin.nom + " le " + quand + ".");
+  await sbInsert(env, "ticket_messages", { ticket_id: ticket.id, sender_role: "admin", sender_name: "Double authentification", body: lignes.join("\n") });
+  return json({ success: statut !== "echec", statut, upn: u.userPrincipalName || adresse, nom: u.displayName || "", etapes });
+}
+
 const app = {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -871,6 +932,7 @@ const app = {
       if (url.pathname === "/provisioning/reprendre") return await routeReprendre(env, body, admin);
       if (url.pathname === "/provisioning/mdp-m365") return await routeMdpM365(env, body, admin);
       if (url.pathname === "/provisioning/depart-m365") return await routeDepartM365(env, body, admin);
+      if (url.pathname === "/provisioning/mfa-m365") return await routeMfaM365(env, body, admin);
       return json({ error: "Route inconnue" }, 404);
     } catch (e) {
       return json({ error: String((e && e.message) || e) }, 500);

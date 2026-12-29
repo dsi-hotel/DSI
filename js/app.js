@@ -2993,6 +2993,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   // « Modification Compte et Password » avec « Mot de passe du compte Windows » : réinitialisation préparée par Oscar (AD)
   // (la liste des tickets n'a que le modèle du formulaire : le Worker confirme le type « mdp » à la lecture de la fiche)
   const estTicketMdpWindows = (t) => { const f = (t && t.donnees_formulaire) || {};
+    if (t && (t.form_tpl === "mfa" || f.template === "mfa" || /\[Demande interne\] Nouveau téléphone pour la double authentification/i.test(String(t.subject || "")))) return true;
     if (!t || !(t.form_tpl === "modifmail" || f.template === "modifmail" || /Modification Compte et Password/i.test(String(t.subject || "")))) return false;
     return !Array.isArray(f.actions) || f.actions.some(a => /mot de passe du compte windows|nom affich[ée] de la session|mot de passe de la messagerie/i.test(String(a))); };
 
@@ -3047,7 +3048,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
         setAdForm(prev => (prev && prev.ticketId === ticketId && prev.depart && prev.maj === (f && f.maj_le)) ? prev : { ticketId, depart: true, maj: f && f.maj_le, adresseMail: p.cibleUpn || "", bloquer: true, deconnecter: true, retirerLicences: !p.garderMails });
       } else if (d.type === "mdp") {
         const p = (f && f.proposition) || d.propositionInitiale || {};
-        setAdForm(prev => (prev && prev.ticketId === ticketId && prev.mdp && prev.luLe === (f && f.ad_lu_le)) ? prev : { ticketId, mdp: true, luLe: f && f.ad_lu_le, cibleSam: p.cibleSam || "", changer: true, ad: (p.faireMdp !== false && !(p.faireMail && !p.faireNom && !(f && f.ad_lecture))) || !!p.faireNom || !!p.basculerAd, faireMdp: p.faireMdp !== false || !!p.basculerAd, faireNom: !!p.faireNom, nomAffiche: p.nouveauNomAffiche || "", faireMail: !!p.faireMail && !p.basculerAd, adresseMail: p.adresseMail || "", deconnecter: true });
+        setAdForm(prev => (prev && prev.ticketId === ticketId && prev.mdp && prev.luLe === (f && f.ad_lu_le)) ? prev : { ticketId, mdp: true, luLe: f && f.ad_lu_le, cibleSam: p.cibleSam || "", changer: true, ad: (p.faireMdp !== false && !(p.faireMail && !p.faireNom && !(f && f.ad_lecture))) || !!p.faireNom || !!p.basculerAd, faireMdp: p.faireMdp !== false || !!p.basculerAd, faireNom: !!p.faireNom, nomAffiche: p.nouveauNomAffiche || "", faireMail: !!p.faireMail && !p.basculerAd, adresseMail: p.adresseMail || "", deconnecter: true, faireMfa: !!p.faireMfa, telMfa: p.telMfa || "", perduMfa: !!p.perduMfa });
       } else if (d.type === "reprise") {
         const p = (f && f.proposition) || d.propositionInitiale || {};
         setAdForm(prev => (prev && prev.ticketId === ticketId && prev.reprise && prev.luLe === (f && f.ad_lu_le)) ? prev : {
@@ -3247,6 +3248,21 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   // ✅ Oui sur une réinitialisation du mot de passe Windows (script sur le DC, mot de passe lu une fois)
   const validerMdp = async (t, plan) => {
     const { a, nom } = plan;
+    if (a.faireMfa) {
+      const adrM = String(a.adresseMail || "").trim().toLowerCase();
+      if (!confirm("Changer le téléphone de double authentification ?\n\nBoîte : " + adrM + "\nNouveau numéro : " + a.telMfa + (a.perduMfa ? "\n\nTéléphone perdu ou volé : l'appli Authenticator de l'ancien téléphone sera retirée et les connexions ouvertes fermées." : ""))) return;
+      setProvBusy(true);
+      try {
+        await callOscarProv("/provisioning/valider", { ticketId: t.id, choix: "oui", mfa: true, tel: a.telMfa, perdu: !!a.perduMfa, adresseMail: adrM, rhConfirme: !!plan.rhConfirme, compte: { ad: false, mdp: false } });
+        let r = null, err = null;
+        try { r = await callProvisioning("/provisioning/mfa-m365", { ticketId: t.id, adresse: adrM, tel: a.telMfa, perdu: !!a.perduMfa, rhConfirme: !!plan.rhConfirme }); } catch (e) { err = e.message || String(e); }
+        try { await callOscarProv("/provisioning/m365-fait", { ticketId: t.id, erreur: err }); } catch (e) {}
+        alert(err ? "❌ Téléphone MFA non changé : " + err : ((r.statut === "ok" ? "✅ " : "⚠️ ") + "Compte " + r.upn + " :\n" + (r.etapes || []).map(e => (e.ok ? "✓ " : "✗ ") + e.etape + (e.ok || !e.detail ? "" : " — " + e.detail)).join("\n") + "\n\nOscar répond au demandeur."));
+        loadTicketMsgs(t.id); chargerFicheAd(t.id);
+      } catch (e) { alert("Modification impossible : " + (e.message || e) + "\n\nRien n'a été modifié."); }
+      finally { setProvBusy(false); }
+      return;
+    }
     const nn = a.faireNom ? String(a.nomAffiche || "").trim() : "";
     const faireAd = !!a.ad && (a.faireMdp || !!nn);
     const faireMail = !!a.faireMail;
@@ -3338,7 +3354,18 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
       React.createElement('span', { style: { fontSize: 11.5, color: "#5A6B85" } }, hotelFiche.provisioning_ad ? "Oscar vérifie dans l'AD si la boîte est synchronisée (lecture seule)." : "")));
     // ---- Microsoft 365 ----
     const secM = [];
-    if (demandeMail || (a && a.faireMail)) {
+    if (prop.faireMfa) {
+      if (!tenant) secM.push(note("ℹ️ Aucun tenant Microsoft 365 géré par DSI Hotel n'est rattaché à cet hôtel : le téléphone se change à la main.", "#5A6B85", "#EEF2F8", "mf-t"));
+      else if (!tenant.provisioning_actif) secM.push(note("ℹ️ Les modifications de comptes Microsoft 365 ne sont pas activées pour cet hôtel (Pilotage → Sécurité Microsoft → Établissements).", "#5A6B85", "#EEF2F8", "mf-t"));
+      if (a) {
+        secM.push(React.createElement('label', { key: "mf-l1", style: lbl }, "Boîte mail"));
+        secM.push(React.createElement('input', { key: "mf-a", value: a.adresseMail || "", onChange: e => setA("adresseMail", e.target.value.trim()), style: { ...champ, marginBottom: 8 } }));
+        secM.push(React.createElement('label', { key: "mf-l2", style: lbl }, "Nouveau téléphone MFA" + (prop.raisonMfa ? " — " + prop.raisonMfa : "")));
+        secM.push(React.createElement('input', { key: "mf-t2", value: a.telMfa || "", onChange: e => setA("telMfa", e.target.value), style: { ...champ, marginBottom: 8 } }));
+        secM.push(ligneCoche("mf-p", a.perduMfa, v => setA("perduMfa", v), "Téléphone perdu ou volé : retirer aussi l'appli Authenticator de l'ancien téléphone et fermer les connexions ouvertes"));
+      }
+    }
+    if (!prop.faireMfa && (demandeMail || (a && a.faireMail))) {
       if (!tenant) secM.push(note("ℹ️ Aucun tenant Microsoft 365 géré par DSI Hotel n'est rattaché à cet hôtel : le mot de passe de la boîte se change à la main (ou par le support du groupe).", "#5A6B85", "#EEF2F8", "mm-t"));
       else if (!tenant.provisioning_actif) secM.push(note("ℹ️ Les modifications de comptes Microsoft 365 ne sont pas activées pour cet hôtel (Pilotage → Sécurité Microsoft → Établissements).", "#5A6B85", "#EEF2F8", "mm-t"));
       if (a) {
@@ -3352,7 +3379,11 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
     }
     const fichePrete = fiche && fiche.statut === "prete";
     let manqueM = "";
-    if (a) {
+    if (a && a.faireMfa) {
+      if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(String(a.adresseMail || ""))) manqueM = "adresse de la boîte mail";
+      else if (!/^\+?[\d\s().-]{8,20}$/.test(String(a.telMfa || "").trim())) manqueM = "numéro de téléphone";
+      else if (!(tenant && tenant.provisioning_actif)) manqueM = "Microsoft 365 non géré pour cet hôtel";
+    } else if (a) {
       const nn = String(a.nomAffiche || "").trim();
       const faireAd = a.ad && (a.faireMdp || (a.faireNom && nn));
       if (!faireAd && !a.faireMail) manqueM = "cochez au moins une action";
@@ -3364,9 +3395,9 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
       else if (a.faireMail && !(tenant && tenant.provisioning_actif)) manqueM = "Microsoft 365 non géré pour cet hôtel (décochez la boîte mail)";
     }
     const manque = !rhOk ? (parMail ? "cochez la validation RH / direction" : "en attente de validation RH / direction") : !fichePrete || !a ? "fiche pas encore prête" : manqueM;
-    const titreAction = a && !(a.ad && a.faireMdp) && !a.faireMail ? "✅ Oui, renommer" : "✅ Oui, valider";
+    const titreAction = a && a.faireMfa ? "✅ Oui, changer le téléphone" : a && !(a.ad && a.faireMdp) && !a.faireMail ? "✅ Oui, renommer" : "✅ Oui, valider";
     return boite(
-      note("🔑 Demande pour " + (prop.nomAffiche || "?") + (prop.compteDemande ? " (" + prop.compteDemande + ")" : "") + " : " + [prop.faireMdp !== false && demandeAd && !(prop.faireMail && !prop.faireNom && prop.faireMdp === false) ? "mot de passe Windows" : "", prop.faireNom ? "nom affiché" + (prop.nouveauNomAffiche ? " « " + prop.nouveauNomAffiche + " »" : "") : "", prop.faireMail ? "mot de passe de la boîte mail" + (prop.adresseMail ? " " + prop.adresseMail : "") : ""].filter(Boolean).join(" + ") + ". Rien d'autre ne change (identifiant, groupes, adresse).", "#1F4E8C", "#E8F0FB", "m-in"),
+      prop.faireMfa ? note("📱 Nouveau téléphone de double authentification pour " + (prop.nomAffiche || "?") + " (" + (prop.adresseMail || prop.compteDemande || "?") + ") : " + (prop.telMfa || "?") + (prop.raisonMfa ? " — " + prop.raisonMfa : "") + ".", "#1F4E8C", "#E8F0FB", "m-in") : note("🔑 Demande pour " + (prop.nomAffiche || "?") + (prop.compteDemande ? " (" + prop.compteDemande + ")" : "") + " : " + [prop.faireMdp !== false && demandeAd && !(prop.faireMail && !prop.faireNom && prop.faireMdp === false) ? "mot de passe Windows" : "", prop.faireNom ? "nom affiché" + (prop.nouveauNomAffiche ? " « " + prop.nouveauNomAffiche + " »" : "") : "", prop.faireMail ? "mot de passe de la boîte mail" + (prop.adresseMail ? " " + prop.adresseMail : "") : ""].filter(Boolean).join(" + ") + ". Rien d'autre ne change (identifiant, groupes, adresse).", "#1F4E8C", "#E8F0FB", "m-in"),
       blocValidation,
       (demandeAd || sec.length > 0) && titreSection("🪟 Session Windows (AD)"),
       ...sec,
@@ -3683,7 +3714,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
 
     // ---------- En-tête ----------
     const entete = React.createElement('div', { style: { display: "flex", alignItems: "center", gap: 8, marginBottom: 10 } },
-      React.createElement('span', { style: { fontSize: 13.5, fontWeight: 700, color: "#1F4E8C" } }, sa && sa.data && sa.data.type === "mdp" ? "🔑 Session Windows / Microsoft 365" : sa && sa.data && sa.data.type === "depart" ? "👋 Départ d'un collaborateur" : "👤 Création des accès"),
+      React.createElement('span', { style: { fontSize: 13.5, fontWeight: 700, color: "#1F4E8C" } }, sa && sa.data && sa.data.type === "mdp" ? ((sa.data.fiche && sa.data.fiche.proposition && sa.data.fiche.proposition.faireMfa) ? "📱 Double authentification" : "🔑 Session Windows / Microsoft 365") : sa && sa.data && sa.data.type === "depart" ? "👋 Départ d'un collaborateur" : "👤 Création des accès"),
       React.createElement('span', { style: { fontSize: 11.5, color: "#5A6B85" } }, "préparée par Oscar"),
       React.createElement('button', { onClick: () => { setAdForm(null); chargerProvisioning(t.id); chargerFicheAd(t.id); }, disabled: provBusy, title: "Relire", style: { ...petitBtn, marginLeft: "auto" } }, "↻")
     );
@@ -3703,7 +3734,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
         lignes.push(note("✅ Validée par " + decide.par + " le " + new Date(decide.le).toLocaleString("fr-FR") + ".", "#256029", "#EAF6EC", "v"));
         if (decide.ad && decide.mode === "mdp") lignes.push(note(ad && ad.recu ? (ad.ok ? "✓ " + (decide.compte.mdp === false ? "" : "Mot de passe Windows de " + decide.compte.sam + " réinitialisé") + (decide.compte.nouveauNom ? (decide.compte.mdp === false ? "" : " · ") + "nom affiché « " + decide.compte.nouveauNom + " »" : "") + ((ad.etapes || []).filter(e => !e.ok).map(e => " — " + e.etape).join("")) : "✗ Réinitialisation : " + (ad.erreur || "échec")) : "⏳ Réinitialisation en cours sur " + ((ad && ad.serveur) || "le contrôleur de domaine") + "…", ad && ad.recu && !ad.ok ? "#C53030" : "#256029", ad && ad.recu && !ad.ok ? "#FDECEC" : "#EAF6EC", "a"));
         else if (decide.ad) lignes.push(note(ad && ad.recu ? (ad.ok ? "✓ Compte Windows " + decide.compte.sam + (decide.mode === "reprise" ? " repris (ex " + decide.compte.cibleSam + ")" : " créé") + (ad.dn ? " (" + ad.dn + ")" : "") + ((ad.groupes || []).some(g => !g.ok) ? " — groupes non ajoutés : " + ad.groupes.filter(g => !g.ok).map(g => g.sam + " (" + g.erreur + ")").join(", ") : "") : "✗ Compte Windows : " + (ad.erreur || "échec")) : "⏳ Compte Windows " + decide.compte.sam + " en cours de création sur " + ((ad && ad.serveur) || "le DC") + "…", ad && ad.recu ? (ad.ok ? "#256029" : "#C53030") : "#8A6D1F", "white", "a"));
-        if (decide.mail) lignes.push(note(m && m.statut ? (m.statut === "echec" ? "✗ " + (decide.mode === "reprise" ? "Microsoft 365" : "Boîte mail") + " : " + (m.erreur || "échec") : "✓ " + (decide.mode === "reprise" ? "Compte Microsoft 365 repris : " : decide.mode === "mdp" ? "Mot de passe de la boîte " : decide.mode === "depart" ? "Départ traité pour " : "Boîte mail ") + m.upn + (decide.mode === "mdp" ? " changé" : "") + " (" + m.statut + ")") : "⏳ Microsoft 365 en attente…", m && m.statut === "echec" ? "#C53030" : "#256029", "white", "m"));
+        if (decide.mail) lignes.push(note(m && m.statut ? (m.statut === "echec" ? "✗ " + (decide.mode === "reprise" ? "Microsoft 365" : "Boîte mail") + " : " + (m.erreur || "échec") : "✓ " + (decide.mode === "reprise" ? "Compte Microsoft 365 repris : " : decide.mode === "mdp" && decide.compte && decide.compte.mfa ? "Téléphone MFA changé pour " : decide.mode === "mdp" ? "Mot de passe de la boîte " : decide.mode === "depart" ? "Départ traité pour " : "Boîte mail ") + m.upn + (decide.mode === "mdp" && !(decide.compte && decide.compte.mfa) ? " changé" : "") + " (" + m.statut + ")") : "⏳ Microsoft 365 en attente…", m && m.statut === "echec" ? "#C53030" : "#256029", "white", "m"));
         if (decide.mode === "reprise" && m && Array.isArray(m.etapes)) m.etapes.filter(e => !e.ok).forEach((e, i) => lignes.push(note("✗ " + e.etape + (e.detail ? " — " + e.detail : ""), "#C53030", "white", "me" + i)));
         lignes.push(note(fiche.client_prevenu ? "✉️ Oscar a répondu au demandeur." : "Oscar répondra au demandeur quand tout sera revenu.", "#5A6B85", "#EEF2F8", "c"));
       }

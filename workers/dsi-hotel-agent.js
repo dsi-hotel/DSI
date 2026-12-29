@@ -2202,6 +2202,8 @@ function estCreationMail(t) {
 // mot de passe de la session Windows (AD), préparée par Oscar (lecture seule), faite au « Oui » d'un technicien.
 function estMdpWindows(t) {
   const f = provFormulaire(t);
+  // « Nouveau téléphone pour la double authentification » : même circuit (fiche, Oui technicien), côté Microsoft 365
+  if (f.template === "mfa") return !!String(f.compte || "").trim() && !!String(f.telMfa || "").trim();
   if (!(f.template === "modifmail" || /Modification Compte et Password/i.test(String(t.subject || "")))) return false;
   const actions = Array.isArray(f.actions) ? f.actions.map(String) : [];
   return actions.some(a => /mot de passe du compte windows|nom affich[ée] de la session|mot de passe de la messagerie/i.test(a)) && !!String(f.compte || f.nom || f.adresseMail || "").trim();
@@ -2248,9 +2250,10 @@ function provIdentiteMdp(f) {
   const n = provDecouperNom(f.nom, mail ? provLocal(mail.split("@")[0]) : provLocal(samB));
   return { mode: "mdp", prenom: n.prenom, nom: n.nom, nomAffiche: String(f.nom || "").trim().slice(0, 120) || [n.prenom, n.nom].filter(Boolean).join(" "),
     candidats: [], services: [], compteDemande: brut.slice(0, 120),
-    faireMdp: (Array.isArray(f.actions) ? f.actions : []).some(a => /mot de passe du compte windows/i.test(String(a))),
+    faireMdp: f.template !== "mfa" && (Array.isArray(f.actions) ? f.actions : []).some(a => /mot de passe du compte windows/i.test(String(a))),
     faireNom: (Array.isArray(f.actions) ? f.actions : []).some(a => /nom affich[ée] de la session/i.test(String(a))),
     faireMail: (Array.isArray(f.actions) ? f.actions : []).some(a => /mot de passe de la messagerie/i.test(String(a))),
+    faireMfa: f.template === "mfa", telMfa: String(f.telMfa || "").trim().slice(0, 30), raisonMfa: String(f.raison || "").slice(0, 60), perduMfa: /perdu|vol/i.test(String(f.raison || "")),
     adresseMail: (/^[^@\s\\]+@[^@\s]+\.[a-z]{2,}$/i.test(String(f.adresseMail || "").trim()) ? String(f.adresseMail).trim() : mail).toLowerCase(),
     nouveauNomAffiche: String(f.nouveauNomAffiche || "").replace(/\s+/g, " ").trim().slice(0, 64), validateur: String(f.validateurEmail || "").trim().toLowerCase().slice(0, 200),
     ancien: { mail, prenom: n.prenom, nom: n.nom, libelle: String(f.nom || brut).trim().slice(0, 120),
@@ -2616,15 +2619,15 @@ async function provPreparer(env, ticketId) {
   }
   // Mot de passe de messagerie seul : si l'hôtel a un AD (lecture activée et DC trouvé), on lit l'AD pour savoir si la
   // boîte est synchronisée (son mot de passe se change alors dans l'AD) ; sinon la fiche est prête tout de suite.
-  const mailSeulMdp = mdp && id.faireMail && !id.faireMdp && !id.faireNom;
+  const mailSeulMdp = mdp && (id.faireMail || id.faireMfa) && !id.faireMdp && !id.faireNom;
   let adPourMail = false;
-  if (mailSeulMdp) {
+  if (mailSeulMdp && id.faireMail) {
     const h0 = await sbJson(env, `hotels?id=eq.${hotel.id}&select=provisioning_ad`).catch(() => null);
     if (h0 && h0[0] && h0[0].provisioning_ad) { const c0 = await provDc(env, hotel).catch(() => ({})); adPourMail = !!(c0 && c0.dc); }
   }
   if (mailSeulMdp && !adPourMail) {
     await provMajFiche(env, t.id, { ...base, statut: "prete" });
-    await provPrevenirEquipe(env, t.id, "prête à valider", "Oscar a préparé le changement du mot de passe de la boîte Microsoft 365 <b>" + echapper(id.adresseMail || id.compteDemande || "?") + "</b>. Vérifiez la validation RH / direction, puis ouvrez le ticket et répondez Oui / Non.").catch(() => {});
+    await provPrevenirEquipe(env, t.id, "prête à valider", "Oscar a préparé " + (id.faireMfa ? "le changement du téléphone de double authentification (" + echapper(id.telMfa) + ") de" : "le changement du mot de passe de") + " la boîte Microsoft 365 <b>" + echapper(id.adresseMail || id.compteDemande || "?") + "</b>. Vérifiez la validation RH / direction, puis ouvrez le ticket et répondez Oui / Non.").catch(() => {});
     return { ok: true, statut: "prete", mailSeul: true };
   }
   // Reprise sur un PC cité, hôtel sans contrôleur de domaine : reprise d'un compte LOCAL du PC
@@ -3039,8 +3042,12 @@ async function provValiderMdp(env, body, auth, fiche, t, hotel, quand) {
   const nouveauNom = String(c.nomAffiche || "").replace(/\s+/g, " ").trim().slice(0, 64);
   const faireAd = faireMdp || !!nouveauNom;
   const adresseMail = String(body.adresseMail || "").trim().toLowerCase();
-  const faireMail = body.mail === true;
+  const faireMfa = body.mfa === true;
+  const telMfa = String(body.tel || "").trim().slice(0, 30);
+  if (faireMfa && !/^\+?[\d\s().-]{8,20}$/.test(telMfa)) return { status: 400, body: { error: "Numéro de téléphone invalide." } };
+  const faireMail = body.mail === true || faireMfa;
   if (fiche.statut !== "prete") return { status: 409, body: { error: "La fiche n'est pas prête." } };
+  if (faireMfa && (c.ad === true || c.mdp === true)) return { status: 400, body: { error: "Le changement de téléphone MFA se valide seul." } };
   if (!faireAd && !faireMail) return { status: 400, body: { error: "Rien à faire : cochez au moins une action (mot de passe Windows, nom affiché, mot de passe de la messagerie)." } };
   if (faireMail && !/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(adresseMail)) return { status: 400, body: { error: "Adresse de la boîte Microsoft 365 invalide." } };
   if (/[<>"\\/\[\]:;|=,+*?@]/.test(nouveauNom)) return { status: 400, body: { error: "Nouveau nom affiché : caractères non autorisés (< > \" \\ / [ ] : ; | = , + * ? @)." } };
@@ -3077,10 +3084,10 @@ async function provValiderMdp(env, body, auth, fiche, t, hotel, quand) {
   const p0 = fiche.proposition || {};
   const compte = { mode: "mdp", cibleSam: cible ? cible.sam : "", sam: cible ? cible.sam : "", upn: cible ? (cible.upn || "") : "",
     nomAffiche: nouveauNom || (cible && cible.nom) || p0.nomAffiche || (cible && cible.sam) || adresseMail, ancienNom: (cible && cible.nom) || "", nouveauNom,
-    mdp: faireMdp, synchro: !!(cible && cible.synchro), changerALaConnexion: changer, adresseMail: faireMail ? adresseMail : "" };
+    mdp: faireMdp, synchro: !!(cible && cible.synchro), changerALaConnexion: changer, adresseMail: faireMail ? adresseMail : "", mfa: faireMfa, mfaTel: faireMfa ? telMfa : "", mfaPerdu: faireMfa && body.perdu === true };
   await provMajFiche(env, t.id, { statut: "en_creation", ad_resultat: adResultat, m365_resultat: null,
     decision: { choix: "oui", mode: "mdp", par: auth.nom, le: quand, ad: faireAd, mail: faireMail, compte, rh_atteste: body.rhConfirme === true } });
-  const quoi = [faireMdp ? "mot de passe Windows" : "", nouveauNom ? "nom affiché « " + nouveauNom + " »" : "", faireMail ? "mot de passe de la boîte " + adresseMail : ""].filter(Boolean).join(" + ");
+  const quoi = [faireMdp ? "mot de passe Windows" : "", nouveauNom ? "nom affiché « " + nouveauNom + " »" : "", faireMfa ? "téléphone MFA " + telMfa + " pour " + adresseMail + (body.perdu === true ? " (téléphone perdu : Authenticator retiré, sessions fermées)" : "") : faireMail ? "mot de passe de la boîte " + adresseMail : ""].filter(Boolean).join(" + ");
   await ajouterNoteInterne(env, t, "Modification validée par " + auth.nom + " : " + quoi + (cible ? " — compte Windows " + cible.sam + ", script lancé sur " + adResultat.serveur : "") + ".");
   console.log(`Oscar : modification de compte validée par ${auth.user.email} (${t.reference || t.id}) ${quoi}`);
   return { status: 200, body: { ok: true, motDePasse, ad: cible ? { sam: cible.sam, upn: cible.upn || "", serveur: adResultat.serveur, synchro: !!cible.synchro } : null, mail: faireMail, compte } };
@@ -3154,11 +3161,17 @@ async function provFinaliser(env, ticketId) {
       if (d.compte.synchro) l.push("Le même mot de passe servira ensuite pour Microsoft 365 (Outlook, Teams) : la synchronisation prend jusqu'à 30 minutes.");
       l.push("");
     } else if (d.ad && !adOk) l.push("La modification de la session Windows " + sess + " n'a pas pu être faite automatiquement ; un technicien DSI Hotel s'en occupe.", "");
-    if (d.mail && mailOk) {
+    if (d.mail && d.compte.mfa) {
+      if (mailOk) {
+        l.push("Le téléphone de double authentification de la boîte " + boite + " est désormais le " + d.compte.mfaTel + ".");
+        if (d.compte.mfaPerdu) l.push("L'ancien téléphone a été retiré (appli Authenticator supprimée, connexions ouvertes fermées).");
+        l.push("À la prochaine connexion, Microsoft enverra le code de vérification à ce numéro.", "");
+      } else l.push("Le changement du téléphone de double authentification de la boîte " + (boite || "mail") + " n'a pas pu être fait automatiquement ; un technicien DSI Hotel s'en occupe.", "");
+    } else if (d.mail && mailOk) {
       lien = true;
       l.push("Le mot de passe de la boîte mail " + boite + " a été changé" + ((m && Array.isArray(m.etapes) && m.etapes.some(e => /déconnect/i.test(e.etape || "") && e.ok)) ? " et les connexions ouvertes (téléphones, Outlook, webmail) ont été déconnectées" : "") + ".",
         "Il faudra saisir le nouveau mot de passe sur chaque appareil qui utilise cette boîte (Outlook, téléphone). " + "À la première connexion, Microsoft demandera de choisir un mot de passe personnel.", "");
-    } else if (d.mail) l.push("Le changement du mot de passe de la boîte " + (boite || "mail") + " n'a pas pu être fait automatiquement ; un technicien DSI Hotel s'en occupe.", "");
+    } else if (d.mail && !d.compte.mfa) l.push("Le changement du mot de passe de la boîte " + (boite || "mail") + " n'a pas pu être fait automatiquement ; un technicien DSI Hotel s'en occupe.", "");
     if (lien) l.push("Le" + ((d.ad && adOk && avecMdp) && (d.mail && mailOk) ? "s" : "") + " mot" + ((d.ad && adOk && avecMdp) && (d.mail && mailOk) ? "s" : "") + " de passe provisoire" + ((d.ad && adOk && avecMdp) && (d.mail && mailOk) ? "s vous seront envoyés" : " vous sera envoyé") + " dans un autre mail, par un lien sécurisé : ce lien est personnel, utilisable une seule fois et valable 1 heure.");
     while (l.length && l[l.length - 1] === "") l.pop();
     const corpsM = l.join("\n");

@@ -29,6 +29,9 @@ function App() {
     } catch (e) { return null; }
   });
   const ajoutMfaFait = React.useRef(false);
+  // Politique de mot de passe (table mdp_politique) : changement imposé à la 1re connexion ou à l'expiration
+  const [mdpOblig, setMdpOblig] = useState(null); // null | { raison: "premiere" | "expire" }
+  const [mdpNouv, setMdpNouv] = useState({ a: "", b: "", err: "", busy: false });
 
   // ---------- RESPONSIVE / MOBILE ----------
   const [isMobile, setIsMobile] = useState(typeof window !== "undefined" ? window.innerWidth <= 768 : false);
@@ -6294,6 +6297,37 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
     setTimeout(() => { secStartAdd(); }, 800);
   }, [profile, isAdmin, isSupervisor]);
 
+  // Après la connexion : faut-il choisir un nouveau mot de passe ?
+  useEffect(() => {
+    if (!profile || !session || !session.user) return;
+    let annule = false;
+    (async () => {
+      try {
+        const { data } = await sb.from("mdp_politique").select("a_changer, expire_le").eq("user_id", session.user.id).maybeSingle();
+        if (annule || !data) return;
+        if (data.a_changer) setMdpOblig({ raison: "premiere" });
+        else if (data.expire_le && new Date(data.expire_le).getTime() <= Date.now()) setMdpOblig({ raison: "expire" });
+      } catch (e) { /* table absente : pas de règle */ }
+    })();
+    return () => { annule = true; };
+  }, [profile && profile.id, session && session.user && session.user.id]);
+
+  const enregistrerMdpOblig = async () => {
+    const a = mdpNouv.a, b = mdpNouv.b;
+    const err = validerMotDePasse(a);
+    if (err) { setMdpNouv(p => ({ ...p, err })); return; }
+    if (a !== b) { setMdpNouv(p => ({ ...p, err: "Les deux mots de passe ne sont pas identiques." })); return; }
+    setMdpNouv(p => ({ ...p, busy: true, err: "" }));
+    const { error } = await sb.auth.updateUser({ password: a });
+    if (error) {
+      const m = /same|different from the old/i.test(error.message) ? "Choisissez un mot de passe différent de l'ancien." : "Erreur : " + error.message;
+      setMdpNouv(p => ({ ...p, busy: false, err: m })); return;
+    }
+    await sb.rpc("mdp_changement_fait");
+    setMdpNouv({ a: "", b: "", err: "", busy: false });
+    setMdpOblig(null);
+  };
+
   // Temps réel : carillon à l'arrivée d'une nouvelle alerte haute (Realtime activé par m365_portail.sql)
   useEffect(() => {
     if (!isAdmin) return;
@@ -9825,6 +9859,29 @@ const nav = isAdmin
       )
     )
   );
+
+  // Changement de mot de passe obligatoire (1re connexion ou mot de passe expiré) : écran bloquant
+  if (mdpOblig) {
+    const champMdp = (k, ph) => React.createElement('input', { type: "password", value: mdpNouv[k], placeholder: ph, autoComplete: "new-password",
+      onChange: ev => { const v = ev.target.value; setMdpNouv(p => ({ ...p, [k]: v, err: "" })); },
+      onKeyDown: ev => { if (ev.key === "Enter") enregistrerMdpOblig(); },
+      style: { width: "100%", boxSizing: "border-box", padding: "11px 12px", border: "1px solid #DDD", borderRadius: 8, fontSize: 14, marginBottom: 10, fontFamily: "inherit" } });
+    return React.createElement('div', { style: { minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "#14142E", padding: 16, fontFamily: "system-ui,-apple-system,sans-serif" } },
+      React.createElement('div', { style: { background: "white", borderRadius: 14, padding: 26, width: 420, maxWidth: "100%", boxSizing: "border-box" } },
+        React.createElement('div', { style: { fontSize: 30, marginBottom: 6 } }, "🔑"),
+        React.createElement('h2', { style: { margin: "0 0 6px", fontSize: 20, color: "#1a1a3e" } }, mdpOblig.raison === "expire" ? "Votre mot de passe a expiré" : "Choisissez votre mot de passe"),
+        React.createElement('p', { style: { margin: "0 0 16px", fontSize: 13, color: "#555", lineHeight: 1.5 } },
+          mdpOblig.raison === "expire" ? "Pour votre sécurité, choisissez un nouveau mot de passe pour continuer." : "C'est votre première connexion : remplacez le mot de passe provisoire par un mot de passe personnel, connu de vous seul."),
+        champMdp("a", "Nouveau mot de passe"),
+        champMdp("b", "Confirmer le nouveau mot de passe"),
+        React.createElement('div', { style: { fontSize: 11.5, color: "#888", marginBottom: 12 } }, "Au moins 10 caractères, avec une majuscule, une minuscule, un chiffre et un caractère spécial."),
+        mdpNouv.err && React.createElement('div', { style: { fontSize: 12.5, color: "#C53030", marginBottom: 10 } }, mdpNouv.err),
+        React.createElement('button', { type: "button", onClick: enregistrerMdpOblig, disabled: mdpNouv.busy,
+          style: { width: "100%", minHeight: 44, background: G, border: "none", borderRadius: 8, fontSize: 14, fontWeight: 700, color: "#14142E", cursor: "pointer", fontFamily: "inherit", opacity: mdpNouv.busy ? 0.6 : 1 } },
+          mdpNouv.busy ? "Enregistrement…" : "Enregistrer et continuer"),
+        React.createElement('button', { type: "button", onClick: () => sb.auth.signOut().then(() => window.location.reload()),
+          style: { width: "100%", marginTop: 10, background: "none", border: "none", fontSize: 12.5, color: "#777", cursor: "pointer", fontFamily: "inherit" } }, "Se déconnecter")));
+  }
 
   return React.createElement('div', { style: { display: "flex", alignItems: "flex-start", minHeight: "100vh", fontFamily: "system-ui,-apple-system,sans-serif", background: "#F0F2F8" } },
     // Changement de son propre mot de passe (admin / superviseur)

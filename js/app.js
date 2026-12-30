@@ -528,6 +528,7 @@ function App() {
       y += 6;
       doc.setFontSize(9); doc.setTextColor(120, 120, 120);
       doc.text("Document généré automatiquement par le portail DSI Hotel — cette attestation constitue une preuve de validation.", mL, 284, { maxWidth: 174 });
+      logAudit("export", "attestation_validation", v.reference || "demande", t.hotel_id, { validateur: v.validateur_email });
       doc.save("Attestation_validation_" + (v.reference || "demande") + ".pdf");
     } catch (e) { alert("Erreur lors de la génération de l'attestation."); }
   };
@@ -2054,6 +2055,10 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
           level: addAccountForm.level,
         });
       }
+      logAudit(estEdition ? "update" : "create", "compte",
+        estEdition ? (addAccountForm.oldEmail || addAccountForm.email.trim()) : addAccountForm.email.trim(),
+        addAccountHotel && addAccountHotel.id,
+        { niveau: addAccountForm.level, mot_de_passe_modifie: !!addAccountForm.pw, hotel: addAccountHotel && addAccountHotel.name });
       setAddAccountHotel(null);
       // Rafraîchit la liste des hôtels (loadHotels n'existait pas -> erreur après succès).
       const { data: hs } = await sb.from("hotels").select("*").order("name");
@@ -2156,6 +2161,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
         await sb.from("hotels").delete().eq("id", h.id);
       }
       setHotels(prev => prev.filter(x => x.id !== h.id));
+      logAudit("delete", "client_hotel", h.name, null, { compte: h.account_email });
       if (editCid === h.id) setEditCid(hotels.find(x => x.id !== h.id)?.id || null);
     } catch (e) {
       alert("Erreur lors de la suppression : " + e.message);
@@ -4755,6 +4761,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
+    logAudit("export", "rapport_tickets", nomHotel, rapTkHotel || myHotelId, { du: rapTkDu, au: rapTkAu, format: "csv" });
     a.download = (rapTkEn ? "Ticket_report_" : "Rapport_tickets_") + nomHotel.replace(/[^\w]+/g, "_") + "_" + (rapTkDu || "") + "_" + (rapTkAu || "") + ".csv";
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     URL.revokeObjectURL(url);
@@ -4779,6 +4786,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   const exportRapportTicketsPdf = async () => {
     const { doc, hotel } = await buildRapportTicketsPdf();
     const nomHotel = hotel ? hotel.name.replace(/[^\w]+/g, "_") : "etablissement";
+    logAudit("export", "rapport_tickets", (hotel && hotel.name) || nomHotel, hotel && hotel.id, { du: rapTkDu, au: rapTkAu, format: "pdf" });
     doc.save((rapTkEn ? "Ticket_report_" : "Rapport_tickets_") + nomHotel + "_" + (rapTkDu || "") + "_" + (rapTkAu || "") + ".pdf");
   };
 
@@ -4982,6 +4990,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
     const { doc } = buildRapportJourPdf();
     const nom = hotel.name.replace(/[^\w]+/g, "_");
     const jour = new Date().toISOString().slice(0, 10);
+    logAudit("export", "rapport_jour", hotel.name, rjHotel, { jour });
     doc.save("Rapport_Jour_" + nom + "_" + jour + ".pdf");
   };
 
@@ -6201,6 +6210,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
 
     const n = doc.getNumberOfPages();
     for (let i = 1; i <= n; i++) { doc.setPage(i); doc.setFontSize(7); doc.setTextColor(150, 150, 160); doc.text("DSI Hotel — état des licences Microsoft 365 — page " + i + " / " + n, pageW / 2, pageH - 7, { align: "center" }); }
+    logAudit("export", "rapport_licences_m365", nomHotel || "etablissement", null, { tenant: rap && rap.tenant_id });
     doc.save("Licences_M365_" + String(nomHotel || "etablissement").replace(/[^\w]+/g, "_") + "_" + new Date().toISOString().slice(0, 10) + ".pdf");
   };
 

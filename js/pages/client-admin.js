@@ -366,7 +366,7 @@ function ComptesSuperviseurs({ hotel }) {
   const retirer = async (c) => {
     if (!confirm("Supprimer le compte de " + (c.full_name || c.email) + " ?\n\nLa personne ne pourra plus se connecter au portail.")) return;
     setBusy(true); setMsg("");
-    try { await appeler({ action: "remove", userId: c.id }); await charger(); }
+    try { await appeler({ action: "remove", userId: c.id }); logAudit("delete", "compte", c.email || c.full_name, hotel && hotel.id, { hotel: hotel && hotel.name }); await charger(); }
     catch (err) { setMsg(err.message); }
     finally { setBusy(false); }
   };

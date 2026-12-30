@@ -550,6 +550,29 @@ const SB_VERROU = (nom, delai, fn) => fn();
 const sb = APERCU_CLIENT
   ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { storage: window.sessionStorage, storageKey: "dsi-apercu-client", detectSessionInUrl: false, lock: SB_VERROU }, global: { fetch: fetchAvecLiensSignes } })
   : window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { lock: SB_VERROU }, global: { fetch: fetchAvecLiensSignes } });
+
+// ===== Journalisation RGPD (art. 32 RGPD / recommandation CNIL) =====
+// Trace les accès et opérations sur des données personnelles via la fonction
+// Supabase public.log_audit. Fire-and-forget : n'interrompt jamais l'interface
+// et avale toute erreur (la journalisation ne doit pas bloquer l'utilisateur).
+// action : "create" | "read" | "update" | "delete" | "export" | "security"
+// resourceType : ex. "compte", "inventaire_ad", "rapport", "audit_securite"
+// resourceRef : référence lisible (email, nom d'hôtel, référence de rapport) — JAMAIS un secret
+// hotelId : uuid de l'hôtel concerné (ou null) ; details : objet de métadonnées non personnelles (ou null)
+async function logAudit(action, resourceType, resourceRef, hotelId, details) {
+  try {
+    if (typeof APERCU_CLIENT !== "undefined" && APERCU_CLIENT) return; // pas de journal pour l'aperçu démo
+    await sb.rpc("log_audit", {
+      p_action: action,
+      p_resource_type: resourceType,
+      p_resource_ref: resourceRef || null,
+      p_hotel_id: hotelId || null,
+      p_details: details || null,
+      p_user_agent: (typeof navigator !== "undefined" && navigator.userAgent) || null
+    });
+  } catch (e) { /* journalisation best-effort : ne jamais interrompre l'utilisateur */ }
+}
+
 const APERCU_DEMO_EMAIL = "demo.client@dsihotel.fr";
 // Onglet d'aperçu : connexion au compte de démonstration avec le jeton à usage unique
 // transmis dans l'URL (#th=…), puis effacement du jeton de la barre d'adresse.

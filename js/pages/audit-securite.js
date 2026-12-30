@@ -99,6 +99,9 @@ function audConstatsM365(d) {
   return out;
 }
 
+// Déduplication de la journalisation RGPD : la consultation de l'audit de sécurité
+// n'est tracée qu'une fois par hôtel et par session (charger() est rappelé toutes les 20 s).
+const _auditVu = new Set();
 function AuditSecurite({ hotels, isAdmin, myHotelId, mesHotels, setPage, isMobile }) {
   const hc = React.createElement;
   // Hôtels avec l'audit complet (audit_securite : AD + Microsoft 365) ou l'AD seul (audit_ad)
@@ -123,6 +126,7 @@ function AuditSecurite({ hotels, isAdmin, myHotelId, mesHotels, setPage, isMobil
       const { data, error } = await sb.from("audit_securite").select("*").eq("hotel_id", hid);
       if (error) throw error;
       const o = {}; (data || []).forEach(l => { o[l.domaine] = l; });
+      if ((o.ad || o.m365) && !_auditVu.has(hid)) { _auditVu.add(hid); logAudit("read", "audit_securite", (hotel && hotel.name) || hid, hid, { domaines: Object.keys(o) }); }
       setLignes(o);
     } catch (e) { setErr("Lecture impossible : " + ((e && e.message) || e)); }
     setChargement(false);

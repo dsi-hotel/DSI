@@ -410,7 +410,7 @@ function ComptesSuperviseurs({ hotel }) {
   const DUREES = [["1", "1 jour"], ["30", "30 jours"], ["60", "60 jours"], ["90", "90 jours"], ["libre", "Libre (n'expire pas)"]];
   const selectDuree = (val, onChange, petit) => e('select', { value: val, onChange: ev => onChange(ev.target.value), disabled: busy, title: "Validité du mot de passe",
     style: { padding: petit ? "3px 5px" : "7px 9px", border: "1px solid #DDD", borderRadius: 6, fontSize: petit ? 10.5 : 12, background: "white", fontFamily: "inherit", color: "#333" } },
-    DUREES.map(([v, l]) => e('option', { key: v, value: v }, (petit ? "MDP : " : "") + l)));
+    DUREES.map(([v, l]) => e('option', { key: v, value: v }, l)));
   const changerPolitique = async (c, aChanger, duree) => {
     setBusy(true); setMsg("");
     try {
@@ -429,20 +429,34 @@ function ComptesSuperviseurs({ hotel }) {
     e('div', { style: { fontSize: 11, color: "#888", marginBottom: 10, lineHeight: 1.5 } }, "Un compte par responsable : chacun a son identifiant et enregistre son propre téléphone à sa première connexion."),
     comptes === null
       ? e('div', { style: { fontSize: 12, color: "#888" } }, "Chargement…")
-      : comptes.map(c => e('div', { key: c.id, style: { display: "flex", alignItems: "center", gap: 8, border: "1px solid #E8E8F0", borderRadius: 8, padding: "7px 10px", marginBottom: 6 } },
-          e('div', { style: { flex: 1, minWidth: 0 } },
-            e('div', { style: { fontSize: 12, fontWeight: 500, color: "#1a1a3e", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } },
-              (c.full_name || c.email) + (c.principal ? " — compte principal" : "") + (c.groupe ? " — groupe" : "")),
-            e('div', { style: { fontSize: 10.5, color: "#888", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } },
-              (c.full_name ? c.email + " · " : "") + (c.telephones ? c.telephones + " téléphone" + (c.telephones > 1 ? "s" : "") : "téléphone pas encore enregistré") + " · dernière connexion : " + date(c.derniere_connexion)),
-            e('div', { style: { fontSize: 10.5, color: politiques[c.id] && politiques[c.id].a_changer ? "#B7791F" : "#888", marginTop: 1 } }, infoMdp(politiques[c.id]))
-          ),
-          selectDuree(politiques[c.id] ? (politiques[c.id].duree_jours ? String(politiques[c.id].duree_jours) : "libre") : "libre", v => changerPolitique(c, null, v), true),
-          petitBtn("Changer MDP", () => { if (confirm("Obliger " + (c.full_name || c.email) + " à choisir un nouveau mot de passe à sa prochaine connexion ?")) changerPolitique(c, true, politiques[c.id] && politiques[c.id].duree_jours ? String(politiques[c.id].duree_jours) : "libre"); }),
-          c.email && petitBtn("📧 Lien MFA", () => envoyerLienMfa(c)),
-          c.telephones > 0 && petitBtn("Réinit. MFA", () => resetMfa(c)),
-          !c.principal && !c.groupe && petitBtn("Supprimer", () => retirer(c), true)
-        )),
+      : comptes.map(c => {
+          const pol = politiques[c.id];
+          const dureeVal = pol && pol.duree_jours ? String(pol.duree_jours) : "libre";
+          const pastille = (txt, fond, coul) => e('span', { style: { display: "inline-block", fontSize: 10.5, fontWeight: 600, padding: "2px 8px", borderRadius: 10, background: fond, color: coul, whiteSpace: "nowrap" } }, txt);
+          return e('div', { key: c.id, style: { border: "1px solid #E8E8F0", borderRadius: 10, padding: "10px 12px", marginBottom: 8, background: "white" } },
+            // Identité
+            e('div', { style: { display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" } },
+              e('span', { style: { fontSize: 13, fontWeight: 600, color: "#1a1a3e", wordBreak: "break-word" } }, c.full_name || c.email),
+              c.principal && pastille("Compte principal", "#F7F1DE", "#8A6D1F"),
+              c.groupe && pastille("Groupe", "#EEF0FA", "#1a1a3e")),
+            c.full_name && e('div', { style: { fontSize: 11.5, color: "#555", marginTop: 2, wordBreak: "break-all" } }, c.email),
+            // État : téléphones, connexion, mot de passe
+            e('div', { style: { display: "flex", gap: 6, flexWrap: "wrap", marginTop: 7 } },
+              c.telephones ? pastille("📱 " + c.telephones + " téléphone" + (c.telephones > 1 ? "s" : ""), "#EAF6EC", "#256029") : pastille("📱 téléphone pas encore enregistré", "#FFF4E5", "#9C4221"),
+              pastille("Dernière connexion : " + date(c.derniere_connexion), "#F4F5FA", "#555"),
+              !pol ? pastille("🔑 pas de règle de mot de passe", "#F4F5FA", "#555")
+                : pol.a_changer ? pastille("🔑 doit choisir son mot de passe", "#FFF4E5", "#9C4221")
+                : pastille("🔑 " + (pol.expire_le ? "valable jusqu'au " + date(pol.expire_le) : "sans expiration"), "#EAF6EC", "#256029")),
+            // Actions
+            e('div', { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginTop: 9, paddingTop: 9, borderTop: "1px solid #F0F0F5" } },
+              e('span', { style: { fontSize: 11, color: "#777" } }, "Validité :"),
+              selectDuree(dureeVal, v => changerPolitique(c, null, v), true),
+              petitBtn("🔑 Changer MDP", () => { if (confirm("Obliger " + (c.full_name || c.email) + " à choisir un nouveau mot de passe à sa prochaine connexion ?")) changerPolitique(c, true, dureeVal); }),
+              c.email && petitBtn("📧 Lien MFA", () => envoyerLienMfa(c)),
+              c.telephones > 0 && petitBtn("Réinit. MFA", () => resetMfa(c)),
+              e('span', { style: { flex: 1 } }),
+              !c.principal && !c.groupe && petitBtn("Supprimer", () => retirer(c), true)));
+        }),
     ouvert
       ? e('div', { style: { background: "#F8F8FC", border: "1px solid #E8E8F0", borderRadius: 8, padding: 10, marginTop: 6 } },
           champ("fullName", "Prénom Nom (ex. Daphné Martin)"),

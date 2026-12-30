@@ -1732,7 +1732,28 @@ async function ajouterNoteInterne(env, t, ligne) {
 }
 
 // Enregistre la réponse dans le fil du ticket et l'envoie au client (même format que le portail).
+// Nom pour « Bonjour … » : jamais une adresse mail (prenom.nom@ -> « Prenom Nom », sinon rien)
+function nomSalutation(nom) {
+  const n = String(nom || "").replace(/<[^>]*>/g, "").trim();
+  if (!n) return "";
+  if (!n.includes("@")) return n;
+  const local = n.split("@")[0];
+  if (!/^[a-zà-ÿ'-]+[._][a-zà-ÿ'-]+$/i.test(local)) return "";
+  return local.split(/[._]/).map(x => x.charAt(0).toUpperCase() + x.slice(1).toLowerCase()).join(" ");
+}
+// Établissement où Oscar ne répond jamais au client (hotels.oscar_sans_reponse)
+async function hotelSansReponse(env, t, hotel) {
+  if (hotel && typeof hotel.oscar_sans_reponse === "boolean") return hotel.oscar_sans_reponse;
+  const id = (hotel && hotel.id) || t.hotel_id;
+  if (!uuidValide(id)) return false;
+  const r = await sbJson(env, `hotels?id=eq.${id}&select=oscar_sans_reponse`).catch(() => null);
+  return !!(r && r[0] && r[0].oscar_sans_reponse);
+}
 async function repondreAuClient(env, t, hotel, msgs, corps, piecesJointes) {
+  if (await hotelSansReponse(env, t, hotel)) {
+    await ajouterNoteInterne(env, t, "Oscar ne répond pas aux clients de cet établissement (réglage « Oscar ne répond jamais »). Réponse qu'il aurait envoyée :\n\n" + String(corps || "").trim()).catch(() => {});
+    return { messageId: null, emailOk: false, silence: true };
+  }
   const dest = emailValide(t.contact_email) || emailValide(hotel && hotel.account_email);
   const body = corps.replace(/\s+$/, "") + "\n\n" + MENTION_AGENT + "\n\nCordialement,";
   const ins = await sbJson(env, "ticket_messages", {
@@ -1746,7 +1767,8 @@ async function repondreAuClient(env, t, hotel, msgs, corps, piecesJointes) {
     try {
       const historique = (t.message ? [{ sender_role: "client", sender_name: t.contact_name || "Client", body: t.message, created_at: t.created_at }] : [])
         .concat(msgs.map(m => ({ sender_role: m.sender_role, sender_name: m.sender_name, body: m.body || texteBrut(m.body_html), created_at: m.created_at })));
-      const texteEmail = "Bonjour " + (t.contact_name || "") + ",\n\n" + body;
+      const sal = nomSalutation(t.contact_name);
+      const texteEmail = "Bonjour" + (sal ? " " + sal : "") + ",\n\n" + body;
       await envoyerEmail(env, {
         to: dest,
         subject: `[${t.reference || "DSI"}] Re: ${t.subject || t.category || "Votre demande"}`,

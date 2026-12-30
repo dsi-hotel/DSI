@@ -585,12 +585,8 @@ async function routeCreer(env, body, admin) {
   // 4) Téléphone MFA (SMS) — l'annuaire peut mettre quelques secondes à voir le nouveau compte
   const tel = normaliserTel(body.telMfa);
   if (tel) {
-    let mf = await graph(env, tid, "POST", `/users/${userId}/authentication/phoneMethods`, { phoneNumber: tel, phoneType: "mobile" });
-    if (!mf.ok && (mf.status === 404 || mf.status === 400)) {
-      await new Promise(r => setTimeout(r, 4000));
-      mf = await graph(env, tid, "POST", `/users/${userId}/authentication/phoneMethods`, { phoneNumber: tel, phoneType: "mobile" });
-    }
-    etapes.push({ etape: "Téléphone MFA " + tel, ok: mf.ok, detail: mf.ok ? "" : erreurPermission(mf, "Enregistrement du téléphone MFA") });
+    const mf = await poserTelMfa(env, tid, userId, tel, [4000, 8000, 12000]);
+    etapes.push({ etape: "Téléphone MFA " + tel, ok: mf.ok, detail: mf.ok ? "" : erreurPermission(mf, "Enregistrement du téléphone MFA") + (/not be found|404/i.test(String(mf.erreur || mf.status)) ? " — le compte n'est pas encore visible par le service MFA : réessayez dans quelques minutes (bouton « 📱 Enregistrer le téléphone MFA »)" : "") });
   }
 
   const statut = etapes.every(e => e.ok) ? "ok" : "partiel";
@@ -1006,6 +1002,36 @@ async function exoCmdlet(env, tenantId, ancre, cmdlet, params) {
   const err = r.ok ? null : ((j && j.error && (j.error.details && j.error.details[0] && j.error.details[0].message || j.error.message)) || ("statut " + r.status));
   return { ok: r.ok, status: r.status, erreur: err ? String(err).split("\r\n")[0].slice(0, 300) : null };
 }
+// Le service d'authentification de Microsoft voit un compte neuf avec quelques secondes (parfois minutes) de retard
+async function poserTelMfa(env, tid, userId, tel, attentes) {
+  let mf = null;
+  for (let i = 0; i <= (attentes || []).length; i++) {
+    if (i) await new Promise(r => setTimeout(r, attentes[i - 1]));
+    mf = await graph(env, tid, "POST", `/users/${userId}/authentication/phoneMethods`, { phoneNumber: tel, phoneType: "mobile" });
+    if (mf.ok) return mf;
+    if (/already exists|phoneAlreadyRegistered/i.test(String(mf.erreur || ""))) return { ...mf, ok: true };
+    if (!(mf.status === 404 || mf.status === 400)) return mf;
+  }
+  return mf;
+}
+// Boîte créée par ce ticket : enregistrer (ou réessayer) le téléphone MFA demandé dans le formulaire
+async function routeMfaApresCreation(env, body, admin) {
+  if (admin.aal !== "aal2") return json({ error: "Double authentification requise." }, 403);
+  const ctx = await contexteTicket(env, body.ticketId);
+  const { ticket, form, tenant, existant } = ctx;
+  if (!existant || !existant.upn) return json({ error: "Aucune boîte créée par ce ticket." }, 400);
+  if (!tenant || !tenant.provisioning_actif) return json({ error: "Les modifications Microsoft 365 ne sont pas activées pour cet établissement." }, 409);
+  const tel = normaliserTel(body.tel || form.telMfa);
+  if (!tel) return json({ error: "Numéro de téléphone MFA absent ou invalide." }, 400);
+  const u = await trouverUtilisateur(env, tenant.tenant_id, existant.upn);
+  if (!u) return json({ error: "Compte " + existant.upn + " introuvable." }, 404);
+  { const hors = compteHorsHotel(tenant, u); if (hors) return json({ error: hors }, 403); }
+  const mf = await poserTelMfa(env, tenant.tenant_id, u.id, tel, [5000]);
+  const ok = !!mf.ok;
+  await sbInsert(env, "ticket_messages", { ticket_id: ticket.id, sender_role: "admin", sender_name: "Création Microsoft 365",
+    body: (ok ? "✅ Téléphone MFA " + tel + " enregistré pour " : "⚠️ Téléphone MFA non enregistré pour ") + (u.userPrincipalName || existant.upn) + (ok ? "" : " — " + erreurPermission(mf, "Enregistrement du téléphone MFA")) + "\nPar " + admin.nom + "." });
+  return json({ success: ok, upn: u.userPrincipalName, tel, erreur: ok ? null : erreurPermission(mf, "Enregistrement du téléphone MFA") }, ok ? 200 : 502);
+}
 function formGroupes(form) { return form && form.template === "groupes"; }
 async function ajouterListeExo(env, tid, g, upn, essais) {
   let r = null;
@@ -1101,6 +1127,7 @@ const app = {
       if (url.pathname === "/provisioning/depart-m365") return await routeDepartM365(env, body, admin);
       if (url.pathname === "/provisioning/mfa-m365") return await routeMfaM365(env, body, admin);
       if (url.pathname === "/provisioning/nouveau-mdp-m365") return await routeNouveauMdpM365(env, body, admin);
+      if (url.pathname === "/provisioning/mfa-apres-creation") return await routeMfaApresCreation(env, body, admin);
       if (url.pathname === "/provisioning/groupes-lister") return await routeGroupesLister(env, body, admin);
       if (url.pathname === "/provisioning/groupes-ajouter") return await routeGroupesAjouter(env, body, admin);
       return json({ error: "Route inconnue" }, 404);

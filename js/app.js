@@ -371,10 +371,10 @@ function App() {
       desc: "Demande de désactivation / suppression d'un compte (départ).",
       cat: "Création de compte", prio: "Haute",
       champs: [
-        { k: "nom", label: "Nom et prénom du collaborateur", req: true },
+        { k: "nom", label: "Nom et prénom du ou des collaborateurs (un par ligne)", type: "textarea", req: true },
         { k: "poste", label: "Poste / service", },
         { k: "dateDepart", label: "Date de départ / d'effet", type: "date", req: true },
-        { k: "comptes", label: "Comptes à supprimer (messagerie, PMS, VPN…)", type: "textarea", req: true },
+        { k: "comptes", label: "Comptes à supprimer (adresses mail, PMS, VPN… — plusieurs possibles, un par ligne)", type: "textarea", req: true },
         { k: "donnees", label: "Que faire des données / emails ?", type: "textarea" },
       ],
     },
@@ -3426,18 +3426,22 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   };
 
   // ✅ Oui sur un départ : Oscar enregistre la décision, puis le Worker de provisioning agit dans Microsoft 365
-  const validerDepart = async (t, a, nom) => {
-    const adr = String(a.adresseMail || "").trim().toLowerCase();
+  const validerDepart = async (t, a, nom, comptesChoisis) => {
+    const comptes = (comptesChoisis && comptesChoisis.length ? comptesChoisis : [{ upn: String(a.adresseMail || "").trim().toLowerCase(), nom }]);
     const quoi = [a.bloquer ? "bloquer la connexion" : "", a.deconnecter ? "fermer les sessions ouvertes" : "", a.retirerLicences ? "retirer les licences" : ""].filter(Boolean).join(", ");
-    if (!confirm("Départ de " + (nom || adr) + "\nCompte Microsoft 365 : " + adr + "\n\nActions : " + quoi + "." + (a.retirerLicences ? "\n\nSans licence, la boîte mail est effacée par Microsoft après 30 jours." : ""))) return;
+    if (!confirm("Départ — " + comptes.length + " compte" + (comptes.length > 1 ? "s" : "") + " Microsoft 365 :\n" + comptes.map(c => "• " + (c.nom ? c.nom + " — " : "") + c.upn).join("\n") + "\n\nActions : " + quoi + "." + (a.retirerLicences ? "\n\nSans licence, une boîte mail est effacée par Microsoft après 30 jours." : ""))) return;
     setProvBusy(true);
     try {
-      await callOscarProv("/provisioning/valider", { ticketId: t.id, choix: "oui", adresseMail: adr, actions: { bloquer: !!a.bloquer, deconnecter: !!a.deconnecter, retirerLicences: !!a.retirerLicences } });
-      let r = null, err = null;
-      try { r = await callProvisioning("/provisioning/depart-m365", { ticketId: t.id, adresse: adr, bloquer: !!a.bloquer, deconnecter: !!a.deconnecter, retirerLicences: !!a.retirerLicences }); }
-      catch (e) { err = e.message || String(e); }
-      try { await callOscarProv("/provisioning/m365-fait", { ticketId: t.id, erreur: err }); } catch (e) {}
-      alert(err ? "❌ Départ non traité dans Microsoft 365 : " + err : ((r.statut === "ok" ? "✅ " : "⚠️ ") + "Compte " + r.upn + " :\n" + (r.etapes || []).map(e => (e.ok ? "✓ " : "✗ ") + e.etape + (e.ok || !e.detail ? "" : " — " + e.detail)).join("\n") + "\n\nOscar répond au demandeur."));
+      await callOscarProv("/provisioning/valider", { ticketId: t.id, choix: "oui", adresseMail: comptes[0].upn, comptes, actions: { bloquer: !!a.bloquer, deconnecter: !!a.deconnecter, retirerLicences: !!a.retirerLicences } });
+      const resultats = [];
+      let err = null;
+      for (const c of comptes) {
+        try { const r = await callProvisioning("/provisioning/depart-m365", { ticketId: t.id, adresse: c.upn, bloquer: !!a.bloquer, deconnecter: !!a.deconnecter, retirerLicences: !!a.retirerLicences }); resultats.push(r); }
+        catch (e) { err = e.message || String(e); resultats.push({ upn: c.upn, statut: "echec", etapes: [{ etape: "Non traité", ok: false, detail: err }] }); }
+      }
+      const toutKo = resultats.every(r => r.statut === "echec");
+      try { await callOscarProv("/provisioning/m365-fait", { ticketId: t.id, erreur: toutKo ? err : null }); } catch (e) {}
+      alert(resultats.map(r => (r.statut === "ok" ? "✅ " : r.statut === "echec" ? "❌ " : "⚠️ ") + "Compte " + r.upn + " :\n" + (r.etapes || []).map(e => (e.ok ? "✓ " : "✗ ") + e.etape + (e.ok || !e.detail ? "" : " — " + e.detail)).join("\n")).join("\n\n") + "\n\nOscar répond au demandeur.");
       loadTicketMsgs(t.id);
       chargerFicheAd(t.id);
     } catch (e) {
@@ -3459,7 +3463,27 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
     if (!tenant) sec.push(note("ℹ️ Aucun tenant Microsoft 365 géré par DSI Hotel n'est rattaché à cet hôtel : départ à traiter à la main.", "#5A6B85", "#EEF2F8", "t0"));
     else if (!tenant.provisioning_actif) sec.push(note("ℹ️ Les modifications de comptes Microsoft 365 ne sont pas activées pour cet hôtel (Pilotage → Sécurité Microsoft → Établissements).", "#5A6B85", "#EEF2F8", "t0"));
     (prop.alertes || []).forEach((x, i) => sec.push(note("⚠️ " + x, "#8A6D1F", "#FFFBEB", "al" + i)));
-    if (fiche && a) {
+    const personnes = Array.isArray(prop.personnes) && prop.personnes.length > 1 ? prop.personnes : null;
+    if (fiche && a && personnes) {
+      personnes.forEach((p, i) => {
+        const cib = (a.cibles || {})[i] !== undefined ? a.cibles[i] : (p.cibleUpn || "");
+        const inclus = (a.inclus || {})[i] !== false;
+        sec.push(React.createElement('div', { key: "pp" + i, style: { border: "1px solid #DCE6F4", borderRadius: 8, padding: "8px 10px", marginBottom: 8, background: inclus ? "white" : "#F5F5F5" } },
+          React.createElement('label', { style: { display: "flex", gap: 8, alignItems: "center", fontSize: 12.5, fontWeight: 700, color: "#1a1a3e", marginBottom: 4 } },
+            React.createElement('input', { type: "checkbox", checked: inclus, onChange: e => setA("inclus", { ...(a.inclus || {}), [i]: e.target.checked }) }), "Demandé : « " + p.demande + " »"),
+          (p.candidats || []).length > 1 && React.createElement('select', { value: (p.candidats || []).some(c => c.upn === cib) ? cib : "", onChange: e => setA("cibles", { ...(a.cibles || {}), [i]: e.target.value }), style: { ...champ, marginBottom: 4 } },
+            React.createElement('option', { value: "" }, "— Choisir le compte —"),
+            p.candidats.map(c => React.createElement('option', { key: c.upn, value: c.upn }, c.nom + " — " + c.upn + (c.licences && c.licences.length ? " · " + c.licences.join(", ") : " · sans licence")))),
+          (p.candidats || []).length === 1 && React.createElement('div', { style: { fontSize: 12, color: "#5A6B85", marginBottom: 4 } }, p.candidats[0].nom + " · " + (p.candidats[0].licences && p.candidats[0].licences.length ? p.candidats[0].licences.join(", ") : "sans licence") + (p.candidats[0].derniereActivite ? " · dernière activité " + p.candidats[0].derniereActivite.slice(0, 10).split("-").reverse().join("/") : "")),
+          React.createElement('input', { value: cib, placeholder: "adresse@hotel.com", disabled: !inclus, onChange: e => setA("cibles", { ...(a.cibles || {}), [i]: e.target.value.trim() }), style: champ })));
+      });
+    }
+    if (fiche && a && personnes) {
+      sec.push(ligneCoche("b", a.bloquer, v => setA("bloquer", v), React.createElement('span', null, React.createElement('b', null, "Bloquer la connexion"), " (compte cloud ; un compte synchronisé se désactive dans l'AD)")));
+      sec.push(ligneCoche("d", a.deconnecter, v => setA("deconnecter", v), React.createElement('span', null, React.createElement('b', null, "Fermer les sessions ouvertes"), " (téléphones, Outlook, webmail)")));
+      sec.push(ligneCoche("l", a.retirerLicences, v => setA("retirerLicences", v), React.createElement('span', null, React.createElement('b', null, "Retirer les licences Microsoft 365"), " — chaque boîte est gardée 30 jours par Microsoft puis effacée")));
+    }
+    if (fiche && a && !personnes) {
       const cands = prop.candidats || [];
       sec.push(React.createElement('label', { key: "lc", style: lbl }, "Compte Microsoft 365 du collaborateur"));
       if (cands.length) sec.push(React.createElement('select', { key: "c", value: cands.some(c => c.upn === a.adresseMail) ? a.adresseMail : "", onChange: e => setA("adresseMail", e.target.value), style: { ...champ, marginBottom: 6 } },
@@ -3470,8 +3494,11 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
       sec.push(ligneCoche("d", a.deconnecter, v => setA("deconnecter", v), React.createElement('span', null, React.createElement('b', null, "Fermer les sessions ouvertes"), " (téléphones, Outlook, webmail)")));
       sec.push(ligneCoche("l", a.retirerLicences, v => setA("retirerLicences", v), React.createElement('span', null, React.createElement('b', null, "Retirer les licences Microsoft 365"), " — la boîte est gardée 30 jours par Microsoft puis effacée")));
     }
-    const adrOk = a && /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(String(a.adresseMail || ""));
-    const manque = !fiche ? "fiche pas encore prête" : !(tenant && tenant.provisioning_actif) ? "Microsoft 365 non géré pour cet hôtel" : !adrOk ? "choisissez le compte" : !(a.bloquer || a.deconnecter || a.retirerLicences) ? "cochez au moins une action" : "";
+    const reA = /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i;
+    const choisis = personnes && a ? personnes.map((p, i) => ({ p, i, upn: String(((a.cibles || {})[i] !== undefined ? a.cibles[i] : p.cibleUpn) || "").trim().toLowerCase() })).filter(x => (a.inclus || {})[x.i] !== false)
+      .map(x => ({ upn: x.upn, nom: ((x.p.candidats || []).find(c => c.upn === x.upn) || {}).nom || x.p.demande })) : null;
+    const adrOk = a && (choisis ? choisis.length > 0 && choisis.every(c => reA.test(c.upn)) && new Set(choisis.map(c => c.upn)).size === choisis.length : reA.test(String(a.adresseMail || "")));
+    const manque = !fiche ? "fiche pas encore prête" : !(tenant && tenant.provisioning_actif) ? "Microsoft 365 non géré pour cet hôtel" : !adrOk ? (choisis ? "choisissez un compte valide pour chaque ligne cochée (sans doublon)" : "choisissez le compte") : !(a.bloquer || a.deconnecter || a.retirerLicences) ? "cochez au moins une action" : "";
     return boite(
       note("👋 Départ de " + (prop.nom || "?") + (prop.poste ? " (" + prop.poste + ")" : "") + (prop.dateDepart ? " — départ le " + prop.dateDepart.split("-").reverse().join("/") : "") + (prop.comptes ? " · comptes : " + prop.comptes : "") + (prop.donnees ? " · e-mails : « " + prop.donnees + " »" : ""), "#1F4E8C", "#E8F0FB", "d-in"),
       titreSection("📧 Microsoft 365"),
@@ -3479,7 +3506,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
       React.createElement('div', { style: { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", justifyContent: "flex-end", marginTop: 12, paddingTop: 10, borderTop: "1px solid #DCE6F4" } },
         manque && React.createElement('span', { style: { fontSize: 11.5, color: "#8A6D1F" } }, "Pour valider : " + manque),
         fiche && React.createElement('button', { onClick: () => refuserCreation(t), disabled: provBusy, style: { padding: "9px 16px", background: "white", border: "1px solid #E53E3E", color: "#C53030", borderRadius: 7, fontSize: 12.5, fontWeight: 700, cursor: provBusy ? "default" : "pointer" } }, "❌ Non"),
-        React.createElement('button', { onClick: () => validerDepart(t, a, prop.nom), disabled: !!manque || provBusy || !a, style: { padding: "9px 18px", background: manque ? "#B8C4D6" : "#256029", border: "none", color: "white", borderRadius: 7, fontSize: 12.5, fontWeight: 700, cursor: manque || provBusy ? "default" : "pointer" } }, "✅ Oui, traiter le départ")
+        React.createElement('button', { onClick: () => validerDepart(t, a, prop.nom, choisis), disabled: !!manque || provBusy || !a, style: { padding: "9px 18px", background: manque ? "#B8C4D6" : "#256029", border: "none", color: "white", borderRadius: 7, fontSize: 12.5, fontWeight: 700, cursor: manque || provBusy ? "default" : "pointer" } }, choisis && choisis.length > 1 ? "✅ Oui, traiter les " + choisis.length + " départs" : "✅ Oui, traiter le départ")
       )
     );
   };

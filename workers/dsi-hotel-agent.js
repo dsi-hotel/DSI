@@ -2276,24 +2276,45 @@ async function provPreparerDepart(env, t, hotel) {
   const f = provFormulaire(t);
   const norm = x => provSansAccents(String(x || "")).toLowerCase();
   const mots = norm(f.nom).split(/[^a-z0-9]+/).filter(m => m.length >= 2);
-  const mailCite = (String(f.comptes || "") + " " + String(f.donnees || "") + " " + String(f.nom || "")).match(/[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/);
   const rap = ((await sbJson(env, `m365_licences_rapports?hotel_id=eq.${t.hotel_id}&select=donnees`).catch(() => [])) || [])[0];
   const users = (rap && rap.donnees && Array.isArray(rap.donnees.utilisateurs)) ? rap.donnees.utilisateurs : [];
-  let cands = mailCite ? users.filter(u => norm(u.upn) === norm(mailCite[0])) : [];
-  if (!cands.length && mots.length) cands = users.filter(u => { const n = norm(u.nom) + " " + norm(u.upn); return mots.every(m => n.includes(m)); });
-  const candidats = cands.slice(0, 6).map(u => ({ upn: String(u.upn || "").toLowerCase(), nom: String(u.nom || "").replace(/\s+-\s+.*$/, ""), licences: u.licences || [], actif: u.actif !== false, derniereActivite: u.derniereActivite || null }));
+  const versCand = u => ({ upn: String(u.upn || "").toLowerCase(), nom: String(u.nom || "").replace(/\s+-\s+.*$/, ""), licences: u.licences || [], actif: u.actif !== false, derniereActivite: u.derniereActivite || null });
+  // Plusieurs départs sur le même ticket : une adresse ou un nom par ligne (ou séparés par , ; « et »)
+  const adresses = [...new Set(((String(f.comptes || "") + " " + String(f.donnees || "") + " " + String(f.nom || "")).match(/[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || []).map(x => x.toLowerCase()))].slice(0, 15);
+  const noms = String(f.nom || "").split(/\n|;|,|\s+et\s+|\s+\/\s+/i).map(x => x.replace(/[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "").replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim()).filter(x => x.length >= 3).slice(0, 15);
+  const personnes = [];
+  const pris = new Set();
+  adresses.forEach(adr => {
+    const u = users.find(x => norm(x.upn) === norm(adr));
+    if (u) pris.add(norm(u.upn));
+    personnes.push({ demande: adr, candidats: u ? [versCand(u)] : [], cibleUpn: u ? String(u.upn).toLowerCase() : adr });
+  });
+  noms.forEach(nm => {
+    const ms = norm(nm).split(/[^a-z0-9]+/).filter(m => m.length >= 2);
+    if (!ms.length) return;
+    const tous = users.filter(u => { const n = norm(u.nom) + " " + norm(u.upn); return ms.every(m => n.includes(m)); });
+    if (tous.some(u => pris.has(norm(u.upn)))) return; // déjà couvert par son adresse
+    const cs = tous.slice(0, 6).map(versCand);
+    cs.forEach(c => pris.add(norm(c.upn)));
+    personnes.push({ demande: nm, candidats: cs, cibleUpn: cs.length === 1 ? cs[0].upn : "" });
+  });
+  if (!personnes.length && mots.length) personnes.push({ demande: String(f.nom || "").trim(), candidats: [], cibleUpn: "" });
+  const candidats = personnes.length === 1 ? personnes[0].candidats : [];
   const alertes = [];
-  if (!users.length) alertes.push("Pas de rapport de licences Microsoft 365 pour cet hôtel : saisissez l'adresse du compte.");
-  else if (!candidats.length) alertes.push("Aucun compte Microsoft 365 trouvé au nom de « " + f.nom + " » : saisissez l'adresse du compte.");
-  else if (candidats.length > 1) alertes.push(candidats.length + " comptes possibles : choisissez le bon.");
+  if (!users.length) alertes.push("Pas de rapport de licences Microsoft 365 pour cet hôtel : saisissez l'adresse de chaque compte.");
+  personnes.forEach(p => {
+    if (users.length && !p.candidats.length) alertes.push("Aucun compte Microsoft 365 trouvé pour « " + p.demande + " » : vérifiez ou saisissez l'adresse.");
+    else if (p.candidats.length > 1) alertes.push(p.candidats.length + " comptes possibles pour « " + p.demande + " » : choisissez le bon.");
+  });
+  if (personnes.length > 1) alertes.unshift(personnes.length + " comptes à traiter sur ce ticket.");
   const dep = /^\d{4}-\d{2}-\d{2}$/.test(String(f.dateDepart || "")) ? f.dateDepart : null;
-  candidats.forEach(c => { if (dep && c.derniereActivite && c.derniereActivite.slice(0, 10) > dep) alertes.push("Le compte " + c.upn + " a encore été utilisé le " + c.derniereActivite.slice(0, 10).split("-").reverse().join("/") + ", après la date de départ (" + dep.split("-").reverse().join("/") + ") : vérifiez avec l'hôtel qu'il n'est pas partagé."); });
+  personnes.flatMap(p => p.candidats).forEach(c => { if (dep && c.derniereActivite && c.derniereActivite.slice(0, 10) > dep) alertes.push("Le compte " + c.upn + " a encore été utilisé le " + c.derniereActivite.slice(0, 10).split("-").reverse().join("/") + ", après la date de départ (" + dep.split("-").reverse().join("/") + ") : vérifiez avec l'hôtel qu'il n'est pas partagé."); });
   const garder = /conserv|garder|transf|redirig|partag|archiv|acc[eè]s/i.test(String(f.donnees || ""));
   if (garder) alertes.push("L'hôtel veut garder les e-mails (« " + String(f.donnees).slice(0, 120) + " ») : convertissez d'abord la boîte en boîte partagée ou donnez l'accès, AVANT de retirer la licence (sinon la boîte est effacée 30 jours après).");
   const proposition = { mode: "depart", nom: String(f.nom || "").trim(), poste: f.poste || "", dateDepart: dep, donnees: String(f.donnees || "").slice(0, 300), comptes: String(f.comptes || "").slice(0, 200),
-    candidats, cibleUpn: candidats.length === 1 ? candidats[0].upn : "", garderMails: garder, alertes };
+    candidats, cibleUpn: personnes.length === 1 ? personnes[0].cibleUpn : "", personnes, garderMails: garder, alertes };
   await provMajFiche(env, t.id, { hotel_id: t.hotel_id || null, proposition, ad_lecture: null, ad_lu_le: null, ad_jeton: null, erreur: null, statut: "prete" });
-  await provPrevenirEquipe(env, t.id, "prête à valider", "Oscar a préparé le départ de <b>" + echapper(proposition.nom) + "</b> (" + echapper(proposition.cibleUpn || "compte à choisir") + ") : blocage de la connexion, fermeture des sessions et retrait des licences Microsoft 365. Ouvrez le ticket et répondez Oui / Non.").catch(() => {});
+  await provPrevenirEquipe(env, t.id, "prête à valider", "Oscar a préparé le départ de <b>" + echapper(proposition.nom) + "</b> (" + echapper(personnes.length > 1 ? personnes.length + " comptes : " + personnes.map(p => p.cibleUpn || p.demande).join(", ") : (proposition.cibleUpn || "compte à choisir")) + ") : blocage de la connexion, fermeture des sessions et retrait des licences Microsoft 365. Ouvrez le ticket et répondez Oui / Non.").catch(() => {});
   return { ok: true, statut: "prete", depart: true };
 }
 
@@ -2871,14 +2892,18 @@ async function provValider(env, body, auth) {
   }
   // Départ (formulaire du portail, compte de l'hôtel authentifié) : pas de validation RH, le « Oui » du technicien suffit
   if (fiche.proposition && fiche.proposition.mode === "depart") {
-    const adr = String(body.adresseMail || "").trim().toLowerCase();
-    if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(adr)) return { status: 400, body: { error: "Adresse du compte Microsoft 365 invalide." } };
+    const reAdr = /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i;
+    const comptes = (Array.isArray(body.comptes) && body.comptes.length ? body.comptes : [{ upn: body.adresseMail, nom: fiche.proposition.nom }])
+      .map(c => ({ upn: String((c && c.upn) || "").trim().toLowerCase(), nom: String((c && c.nom) || "").slice(0, 120) })).slice(0, 15);
+    if (!comptes.length || comptes.some(c => !reAdr.test(c.upn))) return { status: 400, body: { error: "Adresse de compte Microsoft 365 invalide." } };
+    if (new Set(comptes.map(c => c.upn)).size !== comptes.length) return { status: 400, body: { error: "Le même compte est choisi deux fois." } };
+    const adr = comptes[0].upn;
     const act = body.actions || {};
     if (!act.bloquer && !act.deconnecter && !act.retirerLicences) return { status: 400, body: { error: "Cochez au moins une action." } };
     const res = await sbJson(env, `provisioning_fiches?ticket_id=eq.${t.id}&decision=is.null`, { method: "PATCH", headers: { Prefer: "return=representation" },
-      body: JSON.stringify({ decision: { choix: "oui", mode: "depart", par: auth.nom, le: quand, ad: false, mail: true, compte: { upn: adr, nomAffiche: fiche.proposition.nom || adr, actions: { bloquer: !!act.bloquer, deconnecter: !!act.deconnecter, retirerLicences: !!act.retirerLicences } } }, statut: "en_creation", maj_le: quand }) }).catch(() => null);
+      body: JSON.stringify({ decision: { choix: "oui", mode: "depart", par: auth.nom, le: quand, ad: false, mail: true, compte: { upn: adr, comptes, nomAffiche: comptes.length > 1 ? comptes.map(c => c.nom || c.upn).join(", ") : (fiche.proposition.nom || adr), actions: { bloquer: !!act.bloquer, deconnecter: !!act.deconnecter, retirerLicences: !!act.retirerLicences } } }, statut: "en_creation", maj_le: quand }) }).catch(() => null);
     if (!res || !res.length) return { status: 409, body: { error: "Une décision vient d'être prise sur cette fiche par quelqu'un d'autre." } };
-    await ajouterNoteInterne(env, t, "Départ validé par " + auth.nom + " — compte Microsoft 365 " + adr + " : " + [act.bloquer ? "blocage de la connexion" : "", act.deconnecter ? "fermeture des sessions" : "", act.retirerLicences ? "retrait des licences" : ""].filter(Boolean).join(", ") + ".");
+    await ajouterNoteInterne(env, t, "Départ validé par " + auth.nom + " — compte" + (comptes.length > 1 ? "s" : "") + " Microsoft 365 " + comptes.map(c => c.upn).join(", ") + " : " + [act.bloquer ? "blocage de la connexion" : "", act.deconnecter ? "fermeture des sessions" : "", act.retirerLicences ? "retrait des licences" : ""].filter(Boolean).join(", ") + ".");
     return { status: 200, body: { ok: true, mail: true } };
   }
   const v = await sbJson(env, `ticket_validations?ticket_id=eq.${t.id}&select=status,validateur_email&order=created_at.desc&limit=1`).catch(() => []);
@@ -3187,6 +3212,18 @@ async function provM365Fait(env, body) {
   if (!fiche || !fiche.decision || fiche.decision.choix !== "oui" || !fiche.decision.mail) return { status: 409, body: { error: "Aucune création Microsoft 365 attendue sur ce ticket." } };
   // On relit le journal du Worker de création plutôt que de croire le navigateur
   const p = await sbJson(env, `m365_provisionings?ticket_id=eq.${body.ticketId}` + (fiche.decision.le ? `&cree_le=gte.${encodeURIComponent(fiche.decision.le)}` : "") + `&select=upn,licence,statut,cree_par,cree_le,details&order=cree_le.desc&limit=1`).catch(() => []);
+  if (fiche.decision.mode === "depart" && Array.isArray(fiche.decision.compte && fiche.decision.compte.comptes) && fiche.decision.compte.comptes.length > 1) {
+    const rows = (await sbJson(env, `m365_provisionings?ticket_id=eq.${body.ticketId}` + (fiche.decision.le ? `&cree_le=gte.${encodeURIComponent(fiche.decision.le)}` : "") + `&select=upn,licence,statut,cree_le,details&order=cree_le.asc`).catch(() => [])) || [];
+    const parCompte = fiche.decision.compte.comptes.map(c => {
+      const r = rows.filter(x => String(x.upn || "").toLowerCase() === c.upn || (x.details && String(x.details.adresse || "").toLowerCase() === c.upn)).pop();
+      return r ? { upn: r.upn, nom: (r.details && r.details.nom) || c.nom, statut: r.statut, etapes: (r.details && r.details.etapes) || [] } : { upn: c.upn, nom: c.nom, statut: "echec", etapes: [{ etape: "Non traité", ok: false, detail: String(body.erreur || "pas de retour") .slice(0, 200) }] };
+    });
+    const st = parCompte.every(c => c.statut === "ok") ? "ok" : parCompte.some(c => c.statut !== "echec") ? "partiel" : "echec";
+    const resM = { upn: parCompte.map(c => c.upn).join(", "), statut: st, comptes: parCompte, etapes: parCompte.flatMap(c => c.etapes.map(e => ({ ...e, etape: c.upn + " : " + e.etape }))).slice(0, 40), erreur: st === "echec" ? String(body.erreur || "départ non traité").slice(0, 300) : undefined };
+    await provMajFiche(env, body.ticketId, { m365_resultat: resM });
+    const finM = await provFinaliser(env, body.ticketId);
+    return { status: 200, body: { ok: true, m365: resM, fin: finM } };
+  }
   const j = p && p[0];
   const res = j ? { upn: j.upn, licence: j.licence, statut: j.statut, le: j.cree_le, etapes: (j.details && Array.isArray(j.details.etapes)) ? j.details.etapes.slice(0, 15) : undefined } : { statut: "echec", erreur: String(body.erreur || "création non effectuée").slice(0, 300) };
   await provMajFiche(env, body.ticketId, { m365_resultat: res });
@@ -3230,7 +3267,14 @@ async function provFinaliser(env, ticketId) {
     const nomD = d.compte.nomAffiche || d.compte.upn;
     const et = (m && Array.isArray(m.etapes)) ? m.etapes : [];
     const fait = et.filter(e => e.ok).map(e => e.etape);
-    if (mailOk) {
+    if (m && Array.isArray(m.comptes) && m.comptes.length > 1) {
+      const okC = m.comptes.filter(c => c.statut !== "echec");
+      if (okC.length) l.push("Les départs suivants ont été pris en compte dans Microsoft 365 :");
+      okC.forEach(c => { l.push("", "• " + (c.nom || c.upn) + " (" + c.upn + ")"); c.etapes.filter(e => e.ok).forEach(e => l.push("  - " + e.etape)); });
+      if (d.compte.actions && d.compte.actions.retirerLicences && okC.length) l.push("", "Les boîtes mail sont conservées 30 jours par Microsoft après le retrait de la licence (récupérables pendant ce délai), puis effacées définitivement. Si vous souhaitez finalement garder certains e-mails, répondez à ce message avant ce délai.");
+      const ko = m.comptes.filter(c => c.statut !== "ok");
+      if (ko.length) l.push("", "Un technicien DSI Hotel termine le traitement pour : " + ko.map(c => c.nom || c.upn).join(", ") + ".");
+    } else if (mailOk) {
       l.push("Le départ de " + nomD + " a été pris en compte pour le compte Microsoft 365 " + (m.upn || d.compte.upn) + " :");
       fait.forEach(x => l.push("- " + x));
       if (d.compte.actions && d.compte.actions.retirerLicences) l.push("", "La boîte mail est conservée 30 jours par Microsoft après le retrait de la licence (récupérable pendant ce délai), puis effacée définitivement. Si vous souhaitez finalement garder ses e-mails, répondez à ce message avant ce délai.");

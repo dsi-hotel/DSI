@@ -872,15 +872,27 @@ function dateFr(v) {
   const d = new Date(v); if (isNaN(d)) return null;
   return d.toLocaleString("fr-FR", { timeZone: "Europe/Paris", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
 }
-async function tenantDeLHotel(env, hotelId) {
-  if (!uuidValide(hotelId)) return null;
-  const r = await sbJson(env, `m365_tenants?hotel_id=eq.${hotelId}&actif=eq.true&select=tenant_id,nom,entra_p1,consent_lecture_le&limit=1`).catch(() => null);
-  return r && r[0] ? r[0] : null;
+// Tenant de l'hôtel : tenant partagé (m365_tenant_hotels, limité aux domaines de l'hôtel) ou tenant dédié (m365_tenants.hotel_id)
+async function tenantDeLHotelTous(env, hotelId, select) {
+  if (!uuidValide(hotelId)) return [];
+  const sel = select || "tenant_id,nom,entra_p1,consent_lecture_le,actif,provisioning_actif";
+  const th = await sbJson(env, `m365_tenant_hotels?hotel_id=eq.${hotelId}&select=tenant_id,domaines`).catch(() => []);
+  if (th && th[0]) {
+    const r = await sbJson(env, `m365_tenants?tenant_id=eq.${encodeURIComponent(th[0].tenant_id)}&select=${sel}`).catch(() => []);
+    const dom = (Array.isArray(th[0].domaines) ? th[0].domaines : []).map(x => String(x).toLowerCase());
+    return (r || []).map(x => ({ ...x, domainesHotel: dom, partage: true }));
+  }
+  return (await sbJson(env, `m365_tenants?hotel_id=eq.${hotelId}&select=${sel}`).catch(() => [])) || [];
 }
-async function domainesTenant(env, tenantId) {
+async function tenantDeLHotel(env, hotelId) {
+  const l = await tenantDeLHotelTous(env, hotelId);
+  return l.find(x => x.actif) || null;
+}
+async function domainesTenant(env, tenantId, domainesHotel) {
   const r = await graphLecture(env, tenantId, "/domains?$select=id,isVerified,passwordValidityPeriodInDays");
   if (!r.ok) throw new Error("lecture des domaines : " + r.erreur);
-  return (r.data.value || []).filter(d => d.isVerified).map(d => ({ id: String(d.id).toLowerCase(), validite: d.passwordValidityPeriodInDays }));
+  const l = (r.data.value || []).filter(d => d.isVerified).map(d => ({ id: String(d.id).toLowerCase(), validite: d.passwordValidityPeriodInDays }));
+  return Array.isArray(domainesHotel) && domainesHotel.length ? l.filter(d => domainesHotel.includes(d.id)) : l;
 }
 async function diagnosticCompteM365(env, tenantId, upn, domaines, entraP1) {
   const adr = String(upn || "").trim().toLowerCase();
@@ -978,7 +990,7 @@ async function contexteM365(env, hotel, t, msgs) {
   const tenant = await tenantDeLHotel(env, hotel.id);
   if (!tenant) return null;
   try {
-    const domaines = await domainesTenant(env, tenant.tenant_id);
+    const domaines = await domainesTenant(env, tenant.tenant_id, tenant.domainesHotel);
     if (!tenant.consent_lecture_le) await sb(env, `m365_tenants?tenant_id=eq.${tenant.tenant_id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ consent_lecture_le: new Date().toISOString() }) }).catch(() => {});
     const ids = new Set(domaines.map(d => d.id));
     // Adresses citées dans le texte, la plus citée d'abord (ex. la boîte « frontdesk@ » dont parle le ticket) ;
@@ -1036,7 +1048,7 @@ async function routeM365Diagnostic(env, body) {
   const tenant = await tenantDeLHotel(env, hotelId);
   if (!tenant) return { status: 404, body: { error: "aucun tenant Microsoft 365 actif pour cet hôtel" } };
   try {
-    const domaines = await domainesTenant(env, tenant.tenant_id);
+    const domaines = await domainesTenant(env, tenant.tenant_id, tenant.domainesHotel);
     return { status: 200, body: { tenant: tenant.nom, ...(await diagnosticCompteM365(env, tenant.tenant_id, upn, domaines, tenant.entra_p1)) } };
   } catch (e) { return { status: 502, body: { tenant: tenant.nom, error: String((e && e.message) || e) } }; }
 }
@@ -3318,18 +3330,18 @@ async function routeProvFiche(env, body) {
   ]);
   const reprise = estReprise(t);
   if (estGroupes(t)) {
-    const tn = t.hotel_id ? await sbJson(env, `m365_tenants?hotel_id=eq.${t.hotel_id}&select=nom,provisioning_actif`).catch(() => []) : [];
+    const tn = await tenantDeLHotelTous(env, t.hotel_id, "nom,provisioning_actif");
     return { status: 200, body: { concerne: true, type: "groupes", fiche, hotel: (hs && hs[0]) || null, reste: [], memo, validation: null,
       tenantM365: (tn || []).find(x => x.provisioning_actif) || (tn || [])[0] || null } };
   }
   if (estDepart(t)) {
-    const tn = t.hotel_id ? await sbJson(env, `m365_tenants?hotel_id=eq.${t.hotel_id}&select=nom,provisioning_actif`).catch(() => []) : [];
+    const tn = await tenantDeLHotelTous(env, t.hotel_id, "nom,provisioning_actif");
     return { status: 200, body: { concerne: true, type: "depart", fiche, hotel: (hs && hs[0]) || null, reste: [], memo, validation: null,
       tenantM365: (tn || []).find(x => x.provisioning_actif) || (tn || [])[0] || null } };
   }
   if (estMdpWindows(t)) {
     const v = await sbJson(env, `ticket_validations?ticket_id=eq.${t.id}&select=status,validateur_email&order=created_at.desc&limit=1`).catch(() => []);
-    const tn = t.hotel_id ? await sbJson(env, `m365_tenants?hotel_id=eq.${t.hotel_id}&select=nom,provisioning_actif`).catch(() => []) : [];
+    const tn = await tenantDeLHotelTous(env, t.hotel_id, "nom,provisioning_actif");
     const tenantM365 = (tn || []).find(x => x.provisioning_actif) || (tn || [])[0] || null;
     return { status: 200, body: { concerne: true, type: "mdp", fiche, hotel: (hs && hs[0]) || null, reste: [], memo, validation: (v && v[0]) || null, tenantM365,
       prepareParOscar: provFormulaire(t).prepare_par_oscar === true,
@@ -3460,7 +3472,7 @@ async function auditM365Collecter(env, hotel) {
   if (!env.M365_LECTURE_CLIENT_ID || !env.M365_LECTURE_SECRET) throw new Error("M365_LECTURE_CLIENT_ID / M365_LECTURE_SECRET non configurés sur le Worker");
   const tid = tenant.tenant_id;
   const avert = [];
-  const domaines = await domainesTenant(env, tid);
+  const domaines = await domainesTenant(env, tid, tenant.domainesHotel);
   const nomsDomaines = new Set(domaines.map(d => d.id));
   const depuis7 = new Date(Date.now() - 7 * 86400000).toISOString().replace(/\.\d+Z$/, "Z");
   const depuis30 = new Date(Date.now() - 30 * 86400000).toISOString().replace(/\.\d+Z$/, "Z");

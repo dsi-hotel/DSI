@@ -389,9 +389,15 @@ async function contexteTicket(env, ticketId) {
 
   let tenant = null;
   if (ticket.hotel_id) {
-    const tn = await sbGet(env, `m365_tenants?hotel_id=eq.${encodeURIComponent(ticket.hotel_id)}&select=tenant_id,nom,actif,provisioning_actif`);
+    // Tenant partagé entre plusieurs établissements (m365_tenant_hotels) : seuls les domaines de cet hôtel sont autorisés
+    const th = await sbGet(env, `m365_tenant_hotels?hotel_id=eq.${encodeURIComponent(ticket.hotel_id)}&select=tenant_id,domaines`);
+    const part = Array.isArray(th.data) && th.data[0];
+    const tn = part
+      ? await sbGet(env, `m365_tenants?tenant_id=eq.${encodeURIComponent(part.tenant_id)}&select=tenant_id,nom,actif,provisioning_actif`)
+      : await sbGet(env, `m365_tenants?hotel_id=eq.${encodeURIComponent(ticket.hotel_id)}&select=tenant_id,nom,actif,provisioning_actif`);
     const liste = Array.isArray(tn.data) ? tn.data : [];
     tenant = liste.find(x => x.provisioning_actif) || liste[0] || null;
+    if (tenant && part) tenant = { ...tenant, partage: true, domainesHotel: (Array.isArray(part.domaines) ? part.domaines : []).map(x => String(x).toLowerCase()) };
   }
   const v = await sbGet(env, `ticket_validations?ticket_id=eq.${id}&select=status,validated_at,validateur_email&order=created_at.desc&limit=1`);
   const validation = (Array.isArray(v.data) && v.data[0]) || null;
@@ -439,6 +445,7 @@ async function routeInfos(env, body) {
     reponse.reprise = true;
     try {
       const org = await lireOrganisation(env, tenant.tenant_id);
+      if (tenant.partage) org.domaines = org.domaines.filter(d => domaineHotelOk(tenant, "x@" + d.nom));
       reponse.domaines = org.domaines; reponse.hybride = org.hybride;
       const ancien = String(form.ancienMail || "").toLowerCase().trim();
       const u = ancien ? await trouverUtilisateur(env, tenant.tenant_id, ancien) : null;
@@ -449,7 +456,9 @@ async function routeInfos(env, body) {
 
   try {
     const tid = tenant.tenant_id;
-    const [org, licences, groupes, licMemo] = await Promise.all([lireOrganisation(env, tid), lireLicences(env, tid), lireGroupes(env, tid), licenceMemorisee(env, ticket.hotel_id)]);
+    const [org, licences, groupes, licMemo] = await Promise.all([lireOrganisation(env, tid), lireLicences(env, tid), lireGroupes(env, tid), licenceMemorisee(env, ticket.hotel_id)]).then(([o, l, g, m]) => tenant.partage
+      ? [{ ...o, domaines: o.domaines.filter(d => domaineHotelOk(tenant, "x@" + d.nom)) }, l, g.filter(x => x.mail && domaineHotelOk(tenant, x.mail)), m] : [o, l, g, m])
+      .then(([o, l, g, m]) => [o, l, g.map(x => ({ ...x, ajoutable: x.ajoutable || /Liste de distribution|extension messagerie/.test(x.type) })), m]);
     reponse.domaines = org.domaines;
     reponse.hybride = org.hybride;
     reponse.licences = licences;
@@ -517,6 +526,7 @@ async function routeCreer(env, body, admin) {
   // Contrôles côté Microsoft avant toute écriture
   const org = await lireOrganisation(env, tid);
   if (!org.domaines.some(d => d.nom === domaine)) return json({ error: "Le domaine « " + domaine + " » n'appartient pas au tenant de l'hôtel." }, 400);
+  if (!domaineHotelOk(tenant, "x@" + domaine)) return json({ error: "Le domaine « " + domaine + " » est celui d'un autre établissement du tenant partagé." }, 400);
   const upn = local + "@" + domaine;
   const dispo = await verifierAdresse(env, tid, upn);
   if (!dispo.disponible) return json({ error: "Adresse déjà utilisée : " + dispo.conflit }, 409);
@@ -556,10 +566,19 @@ async function routeCreer(env, body, admin) {
   // 3) Groupes (uniquement ceux gérables par Graph)
   const groupesNoms = [];
   const ids = Array.isArray(body.groupes) ? body.groupes.filter(x => /^[0-9a-f-]{36}$/i.test(String(x))).slice(0, 20) : [];
+  const tousG = ids.length ? await lireGroupes(env, tid).catch(() => []) : [];
   for (const gid of ids) {
-    const gm = await graph(env, tid, "POST", `/groups/${gid}/members/$ref`, { "@odata.id": `${GRAPH}/directoryObjects/${userId}` });
-    const nomG = (body.groupesNoms && body.groupesNoms[gid]) || gid;
+    const g = tousG.find(x => x.id === gid);
+    const nomG = (g && g.nom) || (body.groupesNoms && body.groupesNoms[gid]) || gid;
     groupesNoms.push(nomG);
+    if (tenant.partage && !(g && g.mail && domaineHotelOk(tenant, g.mail))) { etapes.push({ etape: "Groupe " + nomG, ok: false, detail: "groupe d'un autre établissement du tenant partagé : refusé" }); continue; }
+    if (g && !g.ajoutable && !/Synchronisé|dynamique/i.test(g.type)) {
+      // Liste de distribution : Exchange Online ; la boîte vient d'être créée, Exchange peut mettre quelques minutes à la voir
+      const r = await ajouterListeExo(env, tid, g, upn, 2);
+      etapes.push({ etape: "Liste " + nomG + (r.deja ? " (déjà membre)" : ""), ok: r.ok, detail: r.ok ? "" : r.detail });
+      continue;
+    }
+    const gm = await graph(env, tid, "POST", `/groups/${gid}/members/$ref`, { "@odata.id": `${GRAPH}/directoryObjects/${userId}` });
     etapes.push({ etape: "Groupe " + nomG, ok: gm.ok, detail: gm.ok ? "" : erreurPermission(gm, "Ajout au groupe") });
   }
 
@@ -612,6 +631,17 @@ async function routeCreer(env, body, admin) {
 // ---------------------------------------------------------------------------
 // Reprise de poste (« Modification ») : renommage du compte existant
 // ---------------------------------------------------------------------------
+// Tenant partagé : un hôtel ne touche qu'aux comptes / groupes de SES domaines
+function domaineHotelOk(tenant, adresse) {
+  if (!tenant || !tenant.partage) return true;
+  const d = String(adresse || "").toLowerCase().split("@")[1] || "";
+  return !!d && (tenant.domainesHotel || []).includes(d);
+}
+function compteHorsHotel(tenant, u) {
+  if (!tenant || !tenant.partage || !u) return null;
+  const adrs = [u.userPrincipalName, u.mail].concat((u.proxyAddresses || []).map(x => String(x).replace(/^smtp:/i, ""))).filter(Boolean);
+  return adrs.some(a => domaineHotelOk(tenant, a)) ? null : "Ce compte n'appartient pas aux domaines de cet établissement (" + (tenant.domainesHotel || []).join(", ") + ") dans le tenant partagé : refusé.";
+}
 async function trouverUtilisateur(env, tid, adresse) {
   const a = String(adresse || "").toLowerCase();
   const sel = "$select=id,displayName,userPrincipalName,mail,proxyAddresses,onPremisesSyncEnabled,accountEnabled";
@@ -656,6 +686,7 @@ async function routeReprendre(env, body, admin) {
 
   if (RE_COMPTE_PROTEGE_M365.test(ancien.split("@")[0])) return json({ error: "Compte réservé (administration / service) : reprise refusée." }, 400);
   const u = await trouverUtilisateur(env, tid, ancien);
+  { const hors = compteHorsHotel(tenant, u); if (hors) return json({ error: hors }, 403); }
   if (!u) return json({ error: "Aucun compte Microsoft 365 trouvé pour " + ancien + " dans le tenant de l'hôtel." }, 404);
   // Sécurité (29/12/2026) : jamais un compte qui a un rôle d'administration dans le tenant (vérification obligatoire pour une reprise)
   const rolesR = await graph(env, tid, "GET", `/users/${u.id}/memberOf/microsoft.graph.directoryRole?$select=displayName`);
@@ -663,6 +694,7 @@ async function routeReprendre(env, body, admin) {
   if ((rolesR.data.value || []).length) return json({ error: "Ce compte a un rôle d'administration Microsoft 365 (" + rolesR.data.value.map(r => r.displayName).join(", ") + ") : reprise refusée." }, 400);
   const org = await lireOrganisation(env, tid);
   if (!org.domaines.some(d => d.nom === domaine)) return json({ error: "Le domaine « " + domaine + " » n'appartient pas au tenant de l'hôtel." }, 400);
+  if (!domaineHotelOk(tenant, "x@" + domaine)) return json({ error: "Le domaine « " + domaine + " » est celui d'un autre établissement du tenant partagé." }, 400);
   const upn = local + "@" + domaine;
   // La nouvelle adresse doit être libre, ou déjà appartenir à ce même compte
   if (upn !== String(u.userPrincipalName || "").toLowerCase()) {
@@ -762,6 +794,8 @@ async function routeMdpM365(env, body, admin) {
   if (Array.isArray(deja.data) && deja.data[0] && Date.now() - new Date(deja.data[0].cree_le).getTime() < 10 * 60000) return json({ error: "Le mot de passe de cette boîte vient déjà d'être changé sur ce ticket." }, 409);
 
   const u = await trouverUtilisateur(env, tid, adresse);
+
+  { const hors = compteHorsHotel(tenant, u); if (hors) return json({ error: hors }, 403); }
   if (!u) return json({ error: "Aucun compte Microsoft 365 « " + adresse + " » dans le tenant de l'hôtel." }, 404);
   if (u.onPremisesSyncEnabled) return json({ error: "Ce compte est synchronisé avec l'Active Directory : son mot de passe se change dans l'AD (réinitialisez la session Windows dans la carte « Session Windows »)." }, 409);
   // Jamais un compte qui a un rôle d'administration dans le tenant
@@ -810,6 +844,7 @@ async function routeDepartM365(env, body, admin) {
   if (!/^[a-z0-9._%+'-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(adresse)) return json({ error: "Adresse du compte invalide." }, 400);
   if (RE_COMPTE_PROTEGE_M365.test(adresse.split("@")[0])) return json({ error: "Compte réservé (administration / service) : refusé." }, 400);
   const u = await trouverUtilisateur(env, tid, adresse);
+  { const hors = compteHorsHotel(tenant, u); if (hors) return json({ error: hors }, 403); }
   if (!u) return json({ error: "Aucun compte Microsoft 365 « " + adresse + " » dans le tenant de l'hôtel." }, 404);
   const roles = await graph(env, tid, "GET", `/users/${u.id}/memberOf/microsoft.graph.directoryRole?$select=displayName`);
   if (!roles.ok) return json({ error: erreurPermission(roles, "Vérification des rôles du compte") + " — refusé par sécurité." }, 502);
@@ -874,6 +909,7 @@ async function routeMfaM365(env, body, admin) {
   const tel = normaliserTel(body.tel);
   if (!tel) return json({ error: "Numéro de téléphone invalide (format international attendu, ex. +33 6 12 34 56 78)." }, 400);
   const u = await trouverUtilisateur(env, tid, adresse);
+  { const hors = compteHorsHotel(tenant, u); if (hors) return json({ error: hors }, 403); }
   if (!u) return json({ error: "Aucun compte Microsoft 365 « " + adresse + " » dans le tenant de l'hôtel." }, 404);
   const roles = await graph(env, tid, "GET", `/users/${u.id}/memberOf/microsoft.graph.directoryRole?$select=displayName`);
   if (!roles.ok) return json({ error: erreurPermission(roles, "Vérification des rôles du compte") + " — refusé par sécurité." }, 502);
@@ -929,6 +965,7 @@ async function routeNouveauMdpM365(env, body, admin) {
   const adresse = String(ligne.upn).toLowerCase();
   if (RE_COMPTE_PROTEGE_M365.test(adresse.split("@")[0])) return json({ error: "Compte réservé : refusé." }, 400);
   const u = await trouverUtilisateur(env, tenant.tenant_id, adresse);
+  { const hors = compteHorsHotel(tenant, u); if (hors) return json({ error: hors }, 403); }
   if (!u) return json({ error: "Le compte " + adresse + " n'existe plus dans le tenant." }, 404);
   if (u.onPremisesSyncEnabled) return json({ error: "Ce compte est synchronisé avec l'AD : son mot de passe se change dans l'AD (demande « Modification Compte et Password »)." }, 409);
   const motDePasse = genererMotDePasse();
@@ -970,15 +1007,35 @@ async function exoCmdlet(env, tenantId, ancre, cmdlet, params) {
   return { ok: r.ok, status: r.status, erreur: err ? String(err).split("\r\n")[0].slice(0, 300) : null };
 }
 function formGroupes(form) { return form && form.template === "groupes"; }
+async function ajouterListeExo(env, tid, g, upn, essais) {
+  let r = null;
+  for (let i = 0; i < (essais || 1); i++) {
+    if (i) await new Promise(res => setTimeout(res, 8000));
+    try { r = await exoCmdlet(env, tid, upn, "Add-DistributionGroupMember", { Identity: g.mail || g.id, Member: upn, BypassSecurityGroupManagerCheck: true }); }
+    catch (e) { r = { ok: false, erreur: String((e && e.message) || e) }; }
+    if (r.ok || /already a member|MemberAlreadyExists/i.test(String(r.erreur || ""))) return { ok: true, deja: !r.ok };
+    if (r.status === 401 || r.status === 403 || /Jeton Exchange/.test(String(r.erreur || ""))) break;
+  }
+  const introuvable = /couldn't be found|not be found|introuvable|ManagementObjectNotFound/i.test(String(r && r.erreur || ""));
+  return { ok: false, detail: r && (r.status === 401 || r.status === 403 || /Jeton Exchange/.test(String(r.erreur || "")))
+    ? "à faire à la main dans Exchange — l'app n'a pas encore le droit Exchange (Exchange.ManageAsApp + rôle « Administrateur Exchange » ou « Destinataires du courrier »)"
+    : introuvable ? "la boîte est encore en cours de création chez Microsoft : réessayez dans 10-15 min (bouton « Ajouter aux groupes »)"
+    : "à faire à la main dans Exchange — " + ((r && r.erreur) || "erreur inconnue") };
+}
+// Ticket autorisé pour l'ajout aux groupes : fiche « Groupes », ou compte créé / repris par ce même ticket (membre = ce compte)
+function groupesAutorise(ctx, membre) {
+  if (formGroupes(ctx.form)) return true;
+  return !!(ctx.existant && ctx.existant.upn && (!membre || String(ctx.existant.upn).toLowerCase() === String(membre).toLowerCase()));
+}
 
 async function routeGroupesLister(env, body, admin) {
   if (admin.aal !== "aal2") return json({ error: "Double authentification requise." }, 403);
   const ctx = await contexteTicket(env, body.ticketId);
   const { form, tenant } = ctx;
-  if (!formGroupes(form)) return json({ error: "Ce ticket n'est pas une demande d'ajout à des groupes." }, 400);
+  if (!groupesAutorise(ctx)) return json({ error: "Ce ticket n'est pas une demande d'ajout à des groupes et n'a pas créé de compte." }, 400);
   if (!tenant) return json({ error: "Aucun tenant Microsoft 365 géré par DSI Hotel n'est rattaché à cet établissement." }, 409);
-  const groupes = await lireGroupes(env, tenant.tenant_id);
-  const membre = String(form.membre || "").toLowerCase().trim();
+  const groupes = (await lireGroupes(env, tenant.tenant_id)).filter(g => !tenant.partage || (g.mail && domaineHotelOk(tenant, g.mail)));
+  const membre = String((formGroupes(form) ? form.membre : ctx.existant && ctx.existant.upn) || "").toLowerCase().trim();
   const u = /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(membre) ? await trouverUtilisateur(env, tenant.tenant_id, membre).catch(() => null) : null;
   return json({ success: true, groupes: groupes.map(g => ({ ...g, ajoutable: g.ajoutable || /Liste de distribution|extension messagerie/.test(g.type) })), membre: u ? { upn: u.userPrincipalName, nom: u.displayName } : null, ecritureActive: !!tenant.provisioning_actif });
 }
@@ -987,12 +1044,13 @@ async function routeGroupesAjouter(env, body, admin) {
   if (admin.aal !== "aal2") return json({ error: "Double authentification requise." }, 403);
   const ctx = await contexteTicket(env, body.ticketId);
   const { ticket, form, tenant } = ctx;
-  if (!formGroupes(form)) return json({ error: "Ce ticket n'est pas une demande d'ajout à des groupes." }, 400);
+  if (!groupesAutorise(ctx, body.membre)) return json({ error: "Ce ticket n'est pas une demande d'ajout à des groupes, ou l'adresse n'est pas le compte créé par ce ticket." }, 400);
   if (!tenant || !tenant.provisioning_actif) return json({ error: "Les modifications Microsoft 365 ne sont pas activées pour cet établissement." }, 409);
   const tid = tenant.tenant_id;
   const membre = String(body.membre || "").toLowerCase().trim();
   if (!/^[a-z0-9._%+'-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(membre)) return json({ error: "Adresse du membre invalide." }, 400);
   const u = await trouverUtilisateur(env, tid, membre);
+  { const hors = compteHorsHotel(tenant, u); if (hors) return json({ error: hors }, 403); }
   if (!u) return json({ error: "Aucun compte « " + membre + " » dans le tenant : créez d'abord la boîte, puis revenez ici." }, 404);
   const ids = (Array.isArray(body.groupes) ? body.groupes : []).map(String).filter(x => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 15);
   if (!ids.length) return json({ error: "Choisissez au moins un groupe." }, 400);
@@ -1001,18 +1059,15 @@ async function routeGroupesAjouter(env, body, admin) {
   for (const gid of ids) {
     const g = tous.find(x => x.id === gid);
     if (!g) { etapes.push({ etape: "Groupe " + gid, ok: false, detail: "introuvable dans le tenant" }); continue; }
+    if (tenant.partage && !(g.mail && domaineHotelOk(tenant, g.mail))) { etapes.push({ etape: "Groupe « " + g.nom + " »", ok: false, detail: "groupe d'un autre établissement du tenant partagé : refusé" }); continue; }
     if (/Synchronisé|dynamique/i.test(g.type)) { etapes.push({ etape: "Groupe « " + g.nom + " »", ok: false, detail: g.type + " : à faire " + (/Synchronisé/.test(g.type) ? "dans l'AD" : "par ses règles") }); continue; }
     if (g.ajoutable) {
       const r = await graph(env, tid, "POST", `/groups/${gid}/members/$ref`, { "@odata.id": `${GRAPH}/directoryObjects/${u.id}` });
       const deja = !r.ok && /already exist/i.test(String(r.erreur || ""));
       etapes.push({ etape: "Groupe « " + g.nom + " »" + (deja ? " (déjà membre)" : ""), ok: r.ok || deja, detail: r.ok || deja ? "" : erreurPermission(r, "Ajout au groupe") });
     } else {
-      let r;
-      try { r = await exoCmdlet(env, tid, u.userPrincipalName, "Add-DistributionGroupMember", { Identity: g.mail || g.id, Member: u.userPrincipalName, BypassSecurityGroupManagerCheck: true }); }
-      catch (e) { r = { ok: false, erreur: String((e && e.message) || e) }; }
-      const deja = !r.ok && /already a member|MemberAlreadyExists/i.test(String(r.erreur || ""));
-      etapes.push({ etape: "Liste « " + g.nom + " »" + (g.mail ? " (" + g.mail + ")" : "") + (deja ? " (déjà membre)" : ""), ok: r.ok || deja,
-        detail: r.ok || deja ? "" : "à faire à la main dans Exchange — " + (r.status === 401 || r.status === 403 ? "l'app n'a pas encore le droit Exchange (Exchange.ManageAsApp + rôle « Administrateur Exchange » ou « Gestion des destinataires »)" : r.erreur) });
+      const r = await ajouterListeExo(env, tid, g, u.userPrincipalName, 1);
+      etapes.push({ etape: "Liste « " + g.nom + " »" + (g.mail ? " (" + g.mail + ")" : "") + (r.deja ? " (déjà membre)" : ""), ok: r.ok, detail: r.ok ? "" : r.detail });
     }
   }
   const statut = etapes.every(e => e.ok) ? "ok" : etapes.some(e => e.ok) ? "partiel" : "echec";

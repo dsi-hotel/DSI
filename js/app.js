@@ -3855,6 +3855,14 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
             loadTicketMsgs(t.id);
           } catch (e) { alert("Impossible : " + (e.message || e) + "\n\nRien n'a été modifié."); } finally { setProvBusy(false); }
         } }, "🔑 Nouveau mot de passe")));
+      // Téléphone MFA pas posé à la création (compte pas encore visible par Microsoft) : réessayer
+      if ((decide.mode === "creation" || !decide.mode) && m && m.upn && Array.isArray(m.etapes) && m.etapes.some(e => !e.ok && /^Téléphone MFA/.test(e.etape)) && ["terminee", "partielle"].includes(fiche.statut)) lignes.push(React.createElement('div', { key: "mfa-r", style: { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", background: "#FFF7E6", border: "1px solid #F0B429", borderRadius: 8, padding: "10px 12px", marginTop: 8 } },
+        React.createElement('span', { style: { flex: "1 1 260px", fontSize: 12.5, color: "#7A5A00" } }, React.createElement('b', null, "Téléphone MFA non enregistré à la création."), " " + m.etapes.find(e => /^Téléphone MFA/.test(e.etape)).etape + " pour " + m.upn + "."),
+        React.createElement('button', { disabled: provBusy, style: { padding: "9px 16px", background: "#1F4E8C", border: "none", color: "white", borderRadius: 7, fontSize: 12.5, fontWeight: 700, cursor: provBusy ? "default" : "pointer", whiteSpace: "nowrap" }, onClick: async () => {
+          setProvBusy(true);
+          try { const r = await callProvisioning("/provisioning/mfa-apres-creation", { ticketId: t.id }); alert("✅ Téléphone MFA " + r.tel + " enregistré pour " + r.upn + "."); loadTicketMsgs(t.id); }
+          catch (e) { alert("❌ " + (e.message || e)); } finally { setProvBusy(false); }
+        } }, "📱 Enregistrer le téléphone MFA")));
       // Boîte créée / reprise par ce ticket : ajout aux groupes (listes de distribution comprises), aussi pour réessayer
       if ((decide.mode === "creation" || decide.mode === "reprise" || !decide.mode) && decide.mail && m && m.upn && (m.statut === "ok" || m.statut === "partiel") && ["terminee", "partielle"].includes(fiche.statut))
         lignes.push(renderGroupes(t, { fadData, fiche, boite, note, champ, lbl, petitBtn, titreSection }, { membre: m.upn, groupes: groupesDemandes(t.donnees_formulaire && t.donnees_formulaire.groupesMail) }));

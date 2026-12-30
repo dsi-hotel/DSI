@@ -712,6 +712,11 @@ const OUTIL_PROPOSITION = {
           adresse_mail: { type: ["string", "null"], description: "Adresse de la boîte mail concernée (ex. reservation@hotel.com), telle qu'écrite" },
           nouveau_nom_affiche: { type: ["string", "null"], description: "Seulement si le client demande de renommer la session : le nouveau nom, tel qu'écrit" },
         } },
+      ajout_groupes: { type: ["object", "null"], description: "Quand le client demande PAR MAIL d'ajouter une adresse (existante ou en cours de création) à des groupes de distribution / listes de diffusion / groupes Microsoft 365 (sinon null). Le Worker prépare une fiche « Groupes » ; un technicien vérifie les groupes et répond Oui.",
+        properties: {
+          membre: { type: ["string", "null"], description: "Adresse mail à ajouter, telle qu'écrite (ex. q.robise@hotel.com)" },
+          groupes: { type: "array", items: { type: "string" }, description: "Noms des groupes tels qu'écrits par le client (ex. « BOB », « Rapports Journaliers »)" },
+        } },
       compte_ad: { type: ["string", "null"], description: "Uniquement si tu demandes un script dont demande_un_compte_ad = true : l'identifiant Windows du compte concerné (ex. prenom.nom, guestrelation), tel que donné dans le ticket. Jamais un compte administrateur. null si l'identifiant n'est pas clairement indiqué." },
       message_ecran: { type: ["string", "null"], description: "Uniquement si tu demandes un script dont affiche_un_message = true : le message (500 caractères max) à afficher sur l'écran de l'utilisateur. Texte entre **double astérisques** = gras." },
       assistant_ecran: {
@@ -1157,6 +1162,7 @@ async function analyser(env, dossier, options) {
     compte_ad: (() => { const c = String(p.compte_ad || "").trim().replace(/^.*\\/, "").replace(/@.*$/, ""); return RE_COMPTE_AD.test(c) && !RE_COMPTE_SENSIBLE.test(c) ? c : null; })(),
     reprise_poste: (p.reprise_poste && typeof p.reprise_poste === "object") ? p.reprise_poste : null,
     session_windows: (p.session_windows && typeof p.session_windows === "object") ? p.session_windows : null,
+    ajout_groupes: (p.ajout_groupes && typeof p.ajout_groupes === "object") ? p.ajout_groupes : null,
     message_ecran: p.message_ecran ? String(p.message_ecran).replace(/[\u0000-\u0008\u000B-\u001F]/g, "").trim().slice(0, 500) || null : null,
     postes_cibles: (() => {
       const cites = new Map(ninja.postes_cites.map(x => [x.hostname, x]));
@@ -1893,6 +1899,19 @@ async function traiterTicket(env, ticketId) {
     }
   }
 
+  // Ajout à des groupes demandé par mail : fiche « Groupes » (aucune modification avant le « Oui » d'un technicien)
+  const ag = p.ajout_groupes;
+  if (ag && mode !== "off" && mode !== "simulation" && p.statut !== "en_cours" && !(sw && /mot de passe windows|mot de passe microsoft 365/i.test(String((a.procOk && a.procOk.titre) || "")))) {
+    const r = await preparerGroupesDepuisMail(env, t, ag);
+    if (r.ok) {
+      await journaliser(env, a, t, null, "auto", "proposee");
+      let env1 = {};
+      if (p.reponse_client) env1 = await repondreAuClient(env, t, hotel, msgs, p.reponse_client).catch(() => ({}));
+      return fin({ etat: "provisioning", procedure_id: a.procOk ? a.procOk.id : null, nb_reponses: nbReponses + (env1.messageId ? 1 : 0), messages_agent: agentIds.concat(env1.messageId ? [env1.messageId] : []) },
+        { action: "ajout aux groupes par mail : fiche prête" });
+    }
+  }
+
   // Scripts demandés : on les lance et on reviendra au prochain passage.
   // Chaque script part sur son appareil : son serveur réservé (ex. TLSJT-IFC et TLSJA-OPI) ou, sinon, le PC du client.
   const choisis = a.scripts.filter(s => p.scripts_demandes.includes(s.cle));
@@ -2214,7 +2233,7 @@ function estDepart(t) {
   if (!(f.template === "suppression" || /\[Demande interne\] Suppression de compte/i.test(String(t.subject || "")))) return false;
   return /messagerie|mail|microsoft|365|office|outlook|teams|licen/i.test(String(f.comptes || "") + " " + String(f.donnees || "")) && !!String(f.nom || "").trim();
 }
-const estCircuitProv = (t) => estArriveeNouveau(t) || estReprise(t) || estCreationMail(t) || estMdpWindows(t) || estDepart(t);
+const estCircuitProv = (t) => estArriveeNouveau(t) || estReprise(t) || estCreationMail(t) || estMdpWindows(t) || estDepart(t) || estGroupes(t);
 
 // Départ : retrouve le compte Microsoft 365 dans le dernier rapport de licences de l'hôtel (aucune action)
 async function provPreparerDepart(env, t, hotel) {
@@ -2531,6 +2550,21 @@ async function preparerSessionDepuisMail(env, t, sw, ident) {
     " ; " + actions.map(x => /messagerie/i.test(x) ? "mot de passe de la boîte " + adresseMail : /mot de passe/i.test(x) ? "mot de passe Windows" : "nom affiché « " + nouveauNom + " »").join(" + ") + ") et prépare la fiche (" + (r.statut || r.erreur || "?") + "). Vérifiez la validation RH / direction avant de répondre Oui.");
   return { ok: true, statut: r.statut || (r.ok === false ? "erreur" : "?"), erreur: r.erreur || null };
 }
+function estGroupes(t) { const f = provFormulaire(t); return f.template === "groupes" && !!String(f.membre || "").trim(); }
+async function preparerGroupesDepuisMail(env, t, ag) {
+  const f0 = (t.donnees_formulaire && typeof t.donnees_formulaire === "object") ? t.donnees_formulaire : {};
+  if (f0.template && !f0.prepare_par_oscar) return { ok: false, erreur: "Ce ticket vient déjà d'un formulaire du portail." };
+  const membre = String((ag && ag.membre) || "").trim().toLowerCase().slice(0, 120);
+  const groupes = (Array.isArray(ag && ag.groupes) ? ag.groupes : []).map(x => String(x || "").replace(/\s+/g, " ").trim().slice(0, 80)).filter(Boolean).slice(0, 10);
+  if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(membre) || !groupes.length) return { ok: false, erreur: "Demande incomplète." };
+  const form = { template: "groupes", membre, groupes, prepare_par_oscar: true };
+  await sb(env, `tickets?id=eq.${t.id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ donnees_formulaire: form }) });
+  t.donnees_formulaire = form;
+  await provMajFiche(env, t.id, { hotel_id: t.hotel_id || null, proposition: { mode: "groupes", membre, groupes }, ad_lecture: null, ad_lu_le: null, ad_jeton: null, erreur: null, statut: "prete" });
+  await ajouterNoteInterne(env, t, "Ajout aux groupes demandé par mail : Oscar a préparé la fiche (" + membre + " → " + groupes.join(", ") + "). Vérifiez les groupes proposés avant de répondre Oui.");
+  await provPrevenirEquipe(env, t.id, "prête à valider", "Oscar a préparé l'ajout de <b>" + echapper(membre) + "</b> aux groupes : " + echapper(groupes.join(", ")) + ". Ouvrez le ticket, vérifiez que ce sont les bons groupes et répondez Oui / Non.").catch(() => {});
+  return { ok: true, statut: "prete" };
+}
 async function routeRepriseDepuisMail(env, body) {
   if (!uuidValide(body.ticketId)) return { status: 400, body: { error: "ticketId invalide" } };
   const ts = await sbJson(env, `tickets?id=eq.${body.ticketId}&select=*`);
@@ -2601,6 +2635,10 @@ async function provPreparer(env, ticketId) {
   const reprise = estReprise(t);
   const mailSeul = estCreationMail(t);
   const mdp = !reprise && !mailSeul && estMdpWindows(t);
+  if (!reprise && !mailSeul && !mdp && estGroupes(t)) {
+    const av = await provFiche(env, t.id);
+    return av ? { ok: true, statut: av.statut } : { ok: false, erreur: "Fiche « Groupes » absente." };
+  }
   if (!reprise && !mailSeul && !mdp && estDepart(t)) {
     const av = await provFiche(env, t.id);
     if (av && av.decision) return { ok: false, erreur: "Une décision a déjà été prise sur cette fiche." };
@@ -2784,6 +2822,17 @@ async function provValider(env, body, auth) {
   if (body.choix !== "oui") return { status: 400, body: { error: "choix invalide" } };
 
   // Validation RH / direction obligatoire
+  // Ajout à des groupes : le « Oui » du technicien suffit (il vérifie les groupes) ; l'ajout se fait côté Worker de provisioning
+  if (fiche.proposition && fiche.proposition.mode === "groupes") {
+    const adr = String(body.adresseMail || fiche.proposition.membre || "").trim().toLowerCase();
+    const noms = (Array.isArray(body.groupesNoms) ? body.groupesNoms : []).map(x => String(x).slice(0, 120)).slice(0, 15);
+    if (!noms.length) return { status: 400, body: { error: "Choisissez au moins un groupe." } };
+    const res = await sbJson(env, `provisioning_fiches?ticket_id=eq.${t.id}&decision=is.null`, { method: "PATCH", headers: { Prefer: "return=representation" },
+      body: JSON.stringify({ decision: { choix: "oui", mode: "groupes", par: auth.nom, le: quand, ad: false, mail: true, compte: { upn: adr, nomAffiche: adr, groupes: noms } }, statut: "en_creation", maj_le: quand }) }).catch(() => null);
+    if (!res || !res.length) return { status: 409, body: { error: "Une décision vient d'être prise sur cette fiche par quelqu'un d'autre." } };
+    await ajouterNoteInterne(env, t, "Ajout aux groupes validé par " + auth.nom + " : " + adr + " → " + noms.join(", ") + ".");
+    return { status: 200, body: { ok: true, mail: true } };
+  }
   // Départ (formulaire du portail, compte de l'hôtel authentifié) : pas de validation RH, le « Oui » du technicien suffit
   if (fiche.proposition && fiche.proposition.mode === "depart") {
     const adr = String(body.adresseMail || "").trim().toLowerCase();
@@ -3127,6 +3176,20 @@ async function provFinaliser(env, ticketId) {
   const l = ["Je suis Oscar, l'agent de DSI Hotel.", ""];
   const reprise = d.mode === "reprise";
   const ancienNom = reprise ? ((d.compte && (d.compte.ancienNom || d.compte.cibleSam)) || f.compteAModifier || "l'ancien collaborateur") : "";
+  if (d.mode === "groupes") {
+    const et = (m && Array.isArray(m.etapes)) ? m.etapes : [];
+    const faits = et.filter(e => e.ok).map(e => e.etape.replace(/^(Groupe|Liste) /, ""));
+    const restes = et.filter(e => !e.ok);
+    if (mailOk && faits.length) l.push("L'adresse " + (m.upn || d.compte.upn) + " a été ajoutée " + (faits.length > 1 ? "aux groupes " : "au groupe ") + faits.join(", ") + ".", "Les nouveaux mails envoyés à ces groupes lui parviendront désormais (quelques minutes peuvent être nécessaires).");
+    if (!mailOk || restes.length) l.push((faits.length ? "" : "L'ajout de " + (d.compte.upn || "l'adresse") + " aux groupes demandés n'a pas pu être fait automatiquement. ") + (restes.length && faits.length ? "Un technicien DSI Hotel termine l'ajout aux autres groupes." : "Un technicien DSI Hotel s'en occupe."));
+    const corpsG = l.join("\n");
+    const envoiG = await repondreAuClient(env, t, hotel, msgs, corpsG).catch(e => ({ emailOk: false, emailErreur: String(e) }));
+    const ok = mailOk && !restes.length;
+    await provMajFiche(env, ticketId, { statut: ok ? "terminee" : "partielle" });
+    await ajouterNoteInterne(env, t, "Ajout aux groupes " + (ok ? "fait" : "à terminer") + (restes.length ? " : " + restes.map(e => e.etape + (e.detail ? " — " + e.detail : "")).join(" ; ") : "") + (envoiG && envoiG.emailOk === false ? " — ⚠ email au demandeur non parti" : ""));
+    await provPrevenirEquipe(env, ticketId, ok ? "terminé" : "à reprendre", "<p>" + texteVersHtml(corpsG) + "</p>" + (ok ? "<p>Pensez à fermer le ticket (le reste de la demande éventuel est à traiter).</p>" : "<p><b>À reprendre :</b> " + echapper(restes.map(e => e.etape + (e.detail ? " — " + e.detail : "")).join(" ; ") || (m && m.erreur) || "voir la note interne") + "</p>"));
+    return { statut: ok ? "terminee" : "partielle" };
+  }
   if (d.mode === "depart") {
     const nomD = d.compte.nomAffiche || d.compte.upn;
     const et = (m && Array.isArray(m.etapes)) ? m.etapes : [];
@@ -3254,6 +3317,11 @@ async function routeProvFiche(env, body) {
     provMemo(env, t.hotel_id),
   ]);
   const reprise = estReprise(t);
+  if (estGroupes(t)) {
+    const tn = t.hotel_id ? await sbJson(env, `m365_tenants?hotel_id=eq.${t.hotel_id}&select=nom,provisioning_actif`).catch(() => []) : [];
+    return { status: 200, body: { concerne: true, type: "groupes", fiche, hotel: (hs && hs[0]) || null, reste: [], memo, validation: null,
+      tenantM365: (tn || []).find(x => x.provisioning_actif) || (tn || [])[0] || null } };
+  }
   if (estDepart(t)) {
     const tn = t.hotel_id ? await sbJson(env, `m365_tenants?hotel_id=eq.${t.hotel_id}&select=nom,provisioning_actif`).catch(() => []) : [];
     return { status: 200, body: { concerne: true, type: "depart", fiche, hotel: (hs && hs[0]) || null, reste: [], memo, validation: null,

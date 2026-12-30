@@ -924,7 +924,7 @@ async function routeNouveauMdpM365(env, body, admin) {
   const { ticket, tenant } = ctx;
   if (!tenant || !tenant.provisioning_actif) return json({ error: "Modifications Microsoft 365 non activées pour cet établissement." }, 409);
   const j = await sbGet(env, `m365_provisionings?ticket_id=eq.${encodeURIComponent(ticket.id)}&statut=in.(ok,partiel)&select=upn,details,cree_le&order=cree_le.desc&limit=10`);
-  const ligne = (Array.isArray(j.data) ? j.data : []).find(x => !x.details || !["mdp", "depart", "mfa", "nouveau_mdp"].includes(x.details.mode));
+  const ligne = (Array.isArray(j.data) ? j.data : []).find(x => !x.details || !["mdp", "depart", "mfa", "nouveau_mdp", "groupes"].includes(x.details.mode));
   if (!ligne || !ligne.upn) return json({ error: "Aucun compte Microsoft 365 créé par ce ticket." }, 404);
   const adresse = String(ligne.upn).toLowerCase();
   if (RE_COMPTE_PROTEGE_M365.test(adresse.split("@")[0])) return json({ error: "Compte réservé : refusé." }, 400);
@@ -940,6 +940,89 @@ async function routeNouveauMdpM365(env, body, admin) {
   await sbInsert(env, "ticket_messages", { ticket_id: ticket.id, sender_role: "admin", sender_name: "Mot de passe Microsoft 365",
     body: "🔑 NOUVEAU MOT DE PASSE PROVISOIRE\nCompte : " + (u.displayName || "") + " (" + (u.userPrincipalName || adresse) + ")\nÀ changer à la première connexion.\nPar " + admin.nom + " le " + new Date().toLocaleString("fr-FR", { timeZone: "Europe/Paris" }) + "." });
   return json({ success: true, upn: u.userPrincipalName || adresse, motDePasse });
+}
+
+// ---------------------------------------------------------------------------
+// Ajout d'une adresse à des groupes (listes de distribution, groupes Microsoft 365, sécurité), préparé par Oscar.
+// Groupes Microsoft 365 et de sécurité : Graph. Listes de distribution / sécurité à extension messagerie : Exchange
+// Online (InvokeCommand Add-DistributionGroupMember), si l'app a Exchange.ManageAsApp + un rôle Exchange dans le tenant ;
+// sinon le groupe est signalé « à faire à la main ». Groupes synchronisés depuis l'AD : à faire dans l'AD.
+// ---------------------------------------------------------------------------
+const _jetonsExo = new Map();
+async function jetonExo(env, tenantId) {
+  const c = _jetonsExo.get(tenantId), now = Math.floor(Date.now() / 1000);
+  if (c && c.exp > now + 60) return c.token;
+  const r = await fetch(`https://login.microsoftonline.com/${encodeURIComponent(tenantId)}/oauth2/v2.0/token`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: env.PROV_CLIENT_ID, client_secret: env.PROV_CLIENT_SECRET, scope: "https://outlook.office365.com/.default", grant_type: "client_credentials" }).toString() });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || !d.access_token) throw new Error("Jeton Exchange refusé : " + String(d.error_description || d.error || r.status).split("\r\n")[0].slice(0, 200));
+  _jetonsExo.set(tenantId, { token: d.access_token, exp: now + (d.expires_in || 3600) });
+  return d.access_token;
+}
+async function exoCmdlet(env, tenantId, ancre, cmdlet, params) {
+  const token = await jetonExo(env, tenantId);
+  const r = await fetch(`https://outlook.office365.com/adminapi/beta/${encodeURIComponent(tenantId)}/InvokeCommand`, { method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", "X-AnchorMailbox": "UPN:" + ancre },
+    body: JSON.stringify({ CmdletInput: { CmdletName: cmdlet, Parameters: params } }) });
+  const txt = await r.text().catch(() => "");
+  let j = null; try { j = txt ? JSON.parse(txt) : null; } catch (e) {}
+  const err = r.ok ? null : ((j && j.error && (j.error.details && j.error.details[0] && j.error.details[0].message || j.error.message)) || ("statut " + r.status));
+  return { ok: r.ok, status: r.status, erreur: err ? String(err).split("\r\n")[0].slice(0, 300) : null };
+}
+function formGroupes(form) { return form && form.template === "groupes"; }
+
+async function routeGroupesLister(env, body, admin) {
+  if (admin.aal !== "aal2") return json({ error: "Double authentification requise." }, 403);
+  const ctx = await contexteTicket(env, body.ticketId);
+  const { form, tenant } = ctx;
+  if (!formGroupes(form)) return json({ error: "Ce ticket n'est pas une demande d'ajout à des groupes." }, 400);
+  if (!tenant) return json({ error: "Aucun tenant Microsoft 365 géré par DSI Hotel n'est rattaché à cet établissement." }, 409);
+  const groupes = await lireGroupes(env, tenant.tenant_id);
+  const membre = String(form.membre || "").toLowerCase().trim();
+  const u = /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(membre) ? await trouverUtilisateur(env, tenant.tenant_id, membre).catch(() => null) : null;
+  return json({ success: true, groupes: groupes.map(g => ({ ...g, ajoutable: g.ajoutable || /Liste de distribution|extension messagerie/.test(g.type) })), membre: u ? { upn: u.userPrincipalName, nom: u.displayName } : null, ecritureActive: !!tenant.provisioning_actif });
+}
+
+async function routeGroupesAjouter(env, body, admin) {
+  if (admin.aal !== "aal2") return json({ error: "Double authentification requise." }, 403);
+  const ctx = await contexteTicket(env, body.ticketId);
+  const { ticket, form, tenant } = ctx;
+  if (!formGroupes(form)) return json({ error: "Ce ticket n'est pas une demande d'ajout à des groupes." }, 400);
+  if (!tenant || !tenant.provisioning_actif) return json({ error: "Les modifications Microsoft 365 ne sont pas activées pour cet établissement." }, 409);
+  const tid = tenant.tenant_id;
+  const membre = String(body.membre || "").toLowerCase().trim();
+  if (!/^[a-z0-9._%+'-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(membre)) return json({ error: "Adresse du membre invalide." }, 400);
+  const u = await trouverUtilisateur(env, tid, membre);
+  if (!u) return json({ error: "Aucun compte « " + membre + " » dans le tenant : créez d'abord la boîte, puis revenez ici." }, 404);
+  const ids = (Array.isArray(body.groupes) ? body.groupes : []).map(String).filter(x => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 15);
+  if (!ids.length) return json({ error: "Choisissez au moins un groupe." }, 400);
+  const tous = await lireGroupes(env, tid);
+  const etapes = [];
+  for (const gid of ids) {
+    const g = tous.find(x => x.id === gid);
+    if (!g) { etapes.push({ etape: "Groupe " + gid, ok: false, detail: "introuvable dans le tenant" }); continue; }
+    if (/Synchronisé|dynamique/i.test(g.type)) { etapes.push({ etape: "Groupe « " + g.nom + " »", ok: false, detail: g.type + " : à faire " + (/Synchronisé/.test(g.type) ? "dans l'AD" : "par ses règles") }); continue; }
+    if (g.ajoutable) {
+      const r = await graph(env, tid, "POST", `/groups/${gid}/members/$ref`, { "@odata.id": `${GRAPH}/directoryObjects/${u.id}` });
+      const deja = !r.ok && /already exist/i.test(String(r.erreur || ""));
+      etapes.push({ etape: "Groupe « " + g.nom + " »" + (deja ? " (déjà membre)" : ""), ok: r.ok || deja, detail: r.ok || deja ? "" : erreurPermission(r, "Ajout au groupe") });
+    } else {
+      let r;
+      try { r = await exoCmdlet(env, tid, u.userPrincipalName, "Add-DistributionGroupMember", { Identity: g.mail || g.id, Member: u.userPrincipalName, BypassSecurityGroupManagerCheck: true }); }
+      catch (e) { r = { ok: false, erreur: String((e && e.message) || e) }; }
+      const deja = !r.ok && /already a member|MemberAlreadyExists/i.test(String(r.erreur || ""));
+      etapes.push({ etape: "Liste « " + g.nom + " »" + (g.mail ? " (" + g.mail + ")" : "") + (deja ? " (déjà membre)" : ""), ok: r.ok || deja,
+        detail: r.ok || deja ? "" : "à faire à la main dans Exchange — " + (r.status === 401 || r.status === 403 ? "l'app n'a pas encore le droit Exchange (Exchange.ManageAsApp + rôle « Administrateur Exchange » ou « Gestion des destinataires »)" : r.erreur) });
+    }
+  }
+  const statut = etapes.every(e => e.ok) ? "ok" : etapes.some(e => e.ok) ? "partiel" : "echec";
+  await sbInsert(env, "m365_provisionings", { ticket_id: String(ticket.id), reference: ticket.reference || null, hotel_id: ticket.hotel_id ? String(ticket.hotel_id) : null,
+    tenant_id: tid, upn: u.userPrincipalName || membre, user_id_entra: u.id, licence: null, groupes: ids, mfa_tel: null, statut, details: { mode: "groupes", etapes }, cree_par: admin.nom });
+  const lignes = [(statut === "ok" ? "✅" : "⚠️") + " AJOUT AUX GROUPES", "Membre : " + (u.displayName || "") + " (" + (u.userPrincipalName || membre) + ")"];
+  etapes.forEach(e => lignes.push((e.ok ? "✓ " : "✗ ") + e.etape + (e.ok || !e.detail ? "" : " — " + e.detail)));
+  lignes.push("Par " + admin.nom + " le " + new Date().toLocaleString("fr-FR", { timeZone: "Europe/Paris" }) + ".");
+  await sbInsert(env, "ticket_messages", { ticket_id: ticket.id, sender_role: "admin", sender_name: "Groupes Microsoft 365", body: lignes.join("\n") });
+  return json({ success: statut !== "echec", statut, upn: u.userPrincipalName || membre, etapes });
 }
 
 const app = {
@@ -963,6 +1046,8 @@ const app = {
       if (url.pathname === "/provisioning/depart-m365") return await routeDepartM365(env, body, admin);
       if (url.pathname === "/provisioning/mfa-m365") return await routeMfaM365(env, body, admin);
       if (url.pathname === "/provisioning/nouveau-mdp-m365") return await routeNouveauMdpM365(env, body, admin);
+      if (url.pathname === "/provisioning/groupes-lister") return await routeGroupesLister(env, body, admin);
+      if (url.pathname === "/provisioning/groupes-ajouter") return await routeGroupesAjouter(env, body, admin);
       return json({ error: "Route inconnue" }, 404);
     } catch (e) {
       return json({ error: String((e && e.message) || e) }, 500);

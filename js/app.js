@@ -2986,12 +2986,14 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
   const [provFiltreGroupes, setProvFiltreGroupes] = useState("");
   const [ficheAd, setFicheAd] = useState({});          // { ticketId: { loading, err, data: { concerne, fiche, hotel, reste, memo } } }
   const [adForm, setAdForm] = useState(null);           // saisie AD du ticket ouvert
+  const [grpListe, setGrpListe] = useState({});         // groupes du tenant lus pour une fiche « Groupes » (par ticket)
   const [rhAtteste, setRhAtteste] = useState({});
   const [achatLicEnvoye, setAchatLicEnvoye] = useState({}); // demande d'achat de licence envoyée au valideur (par ticket)        // demande reçue par mail : validation RH attestée par le technicien (par ticket)
   const [mailFaire, setMailFaire] = useState(true);
   // Demande du formulaire « Arrivée collaborateur », ou reprise de poste demandée par mail et remplie par Oscar
   const estTicketArrivee = (t) => !!t && (/Arrivée collaborateur/i.test(String(t.subject || "")) || t.form_tpl === "arrivee" || !!(t.donnees_formulaire && t.donnees_formulaire.template === "arrivee")
-    || t.form_tpl === "creationmail" || /Création adresse mail/i.test(String(t.subject || "")) || estTicketMdpWindows(t) || estTicketDepart(t));
+    || t.form_tpl === "creationmail" || /Création adresse mail/i.test(String(t.subject || "")) || estTicketMdpWindows(t) || estTicketDepart(t) || estTicketGroupes(t));
+  const estTicketGroupes = (t) => !!(t && t.donnees_formulaire && t.donnees_formulaire.template === "groupes") || !!(t && t.form_tpl === "groupes");
   const estTicketDepart = (t) => !!t && (t.form_tpl === "suppression" || !!(t.donnees_formulaire && t.donnees_formulaire.template === "suppression") || /\[Demande interne\] Suppression de compte/i.test(String(t.subject || "")));
   // « Modification Compte et Password » avec « Mot de passe du compte Windows » : réinitialisation préparée par Oscar (AD)
   // (la liste des tickets n'a que le modèle du formulaire : le Worker confirme le type « mdp » à la lecture de la fiche)
@@ -3046,7 +3048,10 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
       const d = await callOscarProv("/provisioning/fiche", { ticketId });
       setFicheAd(prev => ({ ...prev, [ticketId]: { loading: false, data: d } }));
       const f = d.fiche;
-      if (d.type === "depart") {
+      if (d.type === "groupes") {
+        const p = (f && f.proposition) || {};
+        setAdForm(prev => (prev && prev.ticketId === ticketId && prev.groupes) ? prev : { ticketId, groupes: true, membre: p.membre || "", choix: {}, recherche: "" });
+      } else if (d.type === "depart") {
         const p = (f && f.proposition) || {};
         setAdForm(prev => (prev && prev.ticketId === ticketId && prev.depart && prev.maj === (f && f.maj_le)) ? prev : { ticketId, depart: true, maj: f && f.maj_le, adresseMail: p.cibleUpn || "", bloquer: true, deconnecter: true, retirerLicences: !p.garderMails });
       } else if (d.type === "mdp") {
@@ -3473,6 +3478,81 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
     );
   };
 
+  // Ajout à des groupes (préparé par Oscar depuis un mail) : liste des groupes du tenant, choix, puis Oui
+  const chargerGroupesTenant = async (ticketId) => {
+    setGrpListe(prev => ({ ...prev, [ticketId]: { loading: true } }));
+    try { const r = await callProvisioning("/provisioning/groupes-lister", { ticketId }); setGrpListe(prev => ({ ...prev, [ticketId]: { data: r } })); }
+    catch (e) { setGrpListe(prev => ({ ...prev, [ticketId]: { err: e.message || String(e) } })); }
+  };
+  const normG = (x) => String(x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const correspondances = (demande, groupes) => {
+    const mots = normG(demande).split(/[^a-z0-9]+/).filter(m => m.length >= 2 && !["les", "des", "du", "de", "la", "le", "groupe", "groupes", "liste", "mail", "mails"].includes(m));
+    if (!mots.length) return [];
+    return groupes.map(g => { const txt = normG(g.nom + " " + g.mail); const n = mots.filter(m => txt.includes(m)).length; return { g, score: n / mots.length + (normG(g.nom) === normG(demande) ? 1 : 0) }; })
+      .filter(x => x.score >= 0.5).sort((a, b) => b.score - a.score).slice(0, 4).map(x => x.g);
+  };
+  const validerGroupes = async (t, a, choisis) => {
+    if (!confirm("Ajouter " + a.membre + " à :\n\n" + choisis.map(g => "• " + g.nom + (g.mail ? " (" + g.mail + ")" : "") + " — " + g.type).join("\n") + "\n\nValider ?")) return;
+    setProvBusy(true);
+    try {
+      await callOscarProv("/provisioning/valider", { ticketId: t.id, choix: "oui", adresseMail: a.membre, groupesNoms: choisis.map(g => g.nom) });
+      let r = null, err = null;
+      try { r = await callProvisioning("/provisioning/groupes-ajouter", { ticketId: t.id, membre: a.membre, groupes: choisis.map(g => g.id) }); } catch (e) { err = e.message || String(e); }
+      try { await callOscarProv("/provisioning/m365-fait", { ticketId: t.id, erreur: err }); } catch (e) {}
+      alert(err ? "❌ Ajout non fait : " + err : ((r.statut === "ok" ? "✅ " : "⚠️ ") + r.upn + " :\n" + (r.etapes || []).map(e => (e.ok ? "✓ " : "✗ ") + e.etape + (e.ok || !e.detail ? "" : " — " + e.detail)).join("\n") + "\n\nOscar répond au demandeur."));
+      loadTicketMsgs(t.id); chargerFicheAd(t.id);
+    } catch (e) { alert("Impossible : " + (e.message || e) + "\n\nRien n'a été modifié."); }
+    finally { setProvBusy(false); }
+  };
+  const renderGroupes = (t, k) => {
+    const { fadData, fiche, boite, note, champ, lbl, petitBtn, titreSection } = k;
+    const prop = (fiche && fiche.proposition) || {};
+    const tenant = fadData && fadData.tenantM365;
+    const L = grpListe[t.id];
+    const a = adForm && adForm.ticketId === t.id && adForm.groupes ? adForm : null;
+    const setA = (cle, v) => setAdForm(prev => ({ ...prev, [cle]: v }));
+    const sec = [];
+    if (!tenant) sec.push(note("ℹ️ Aucun tenant Microsoft 365 géré par DSI Hotel n'est rattaché à cet hôtel : à faire à la main.", "#5A6B85", "#EEF2F8", "g-t"));
+    else if (!L) sec.push(React.createElement('button', { key: "g-l", onClick: () => chargerGroupesTenant(t.id), disabled: provBusy, style: petitBtn }, "Lire les groupes du tenant"));
+    else if (L.loading) sec.push(note("⏳ Lecture des groupes du tenant…", "#8A6D1F", "#FFFBEB", "g-w"));
+    else if (L.err) sec.push(note("❌ " + L.err, "#C53030", "#FDECEC", "g-e"), React.createElement('button', { key: "g-r", onClick: () => chargerGroupesTenant(t.id), style: petitBtn }, "Relire"));
+    else if (L.data && a) {
+      const groupes = L.data.groupes || [];
+      sec.push(L.data.membre ? note("✓ Compte trouvé : " + L.data.membre.nom + " (" + L.data.membre.upn + ")", "#256029", "#EAF6EC", "g-m")
+        : note("⚠️ Aucun compte « " + a.membre + " » dans le tenant : créez d'abord la boîte, puis cliquez sur « Relire ».", "#8A6D1F", "#FFFBEB", "g-m"));
+      if (!L.data.membre) sec.push(React.createElement('button', { key: "g-r2", onClick: () => chargerGroupesTenant(t.id), style: { ...petitBtn, marginBottom: 8 } }, "Relire"));
+      (prop.groupes || []).forEach((dem, i) => {
+        const props = correspondances(dem, groupes);
+        sec.push(React.createElement('div', { key: "gd" + i, style: { border: "1px solid #DCE6F4", borderRadius: 8, padding: "8px 10px", marginBottom: 8 } },
+          React.createElement('div', { style: { fontSize: 12.5, fontWeight: 700, color: "#1a1a3e", marginBottom: 4 } }, "Demandé : « " + dem + " »"),
+          props.length ? props.map(g => React.createElement('label', { key: g.id, style: { display: "flex", gap: 8, alignItems: "flex-start", fontSize: 12.5, marginBottom: 3, cursor: g.ajoutable ? "pointer" : "default", color: g.ajoutable ? "#1a1a3e" : "#999" } },
+            React.createElement('input', { type: "checkbox", disabled: !g.ajoutable, checked: !!(a.choix || {})[g.id], onChange: e => setA("choix", { ...(a.choix || {}), [g.id]: e.target.checked }), style: { marginTop: 2 } }),
+            React.createElement('span', null, React.createElement('b', null, g.nom), g.mail ? " — " + g.mail : "", " · ", React.createElement('span', { style: { color: "#5A6B85" } }, g.type + (g.ajoutable ? "" : " (à faire à la main)")))))
+            : React.createElement('div', { style: { fontSize: 12, color: "#8A6D1F" } }, "Aucun groupe ressemblant : cherchez-le ci-dessous.")));
+      });
+      const q = normG(a.recherche || "");
+      const trouves = q.length >= 2 ? groupes.filter(g => normG(g.nom + " " + g.mail).includes(q)).slice(0, 8) : [];
+      sec.push(React.createElement('label', { key: "g-sl", style: lbl }, "Chercher un autre groupe"));
+      sec.push(React.createElement('input', { key: "g-s", value: a.recherche || "", placeholder: "Nom ou adresse du groupe", onChange: e => setA("recherche", e.target.value), style: { ...champ, marginBottom: 6 } }));
+      trouves.forEach(g => sec.push(React.createElement('label', { key: "gs" + g.id, style: { display: "flex", gap: 8, fontSize: 12.5, marginBottom: 3, color: g.ajoutable ? "#1a1a3e" : "#999" } },
+        React.createElement('input', { type: "checkbox", disabled: !g.ajoutable, checked: !!(a.choix || {})[g.id], onChange: e => setA("choix", { ...(a.choix || {}), [g.id]: e.target.checked }) }),
+        React.createElement('span', null, React.createElement('b', null, g.nom), g.mail ? " — " + g.mail : "", " · " + g.type))));
+    }
+    const groupesL = (L && L.data && L.data.groupes) || [];
+    const choisis = a ? groupesL.filter(g => (a.choix || {})[g.id]) : [];
+    const manque = !fiche ? "fiche pas encore prête" : !(tenant && tenant.provisioning_actif) ? "Microsoft 365 non géré pour cet hôtel" : !(L && L.data) ? "lisez les groupes du tenant" : !(L.data.membre) ? "compte introuvable (créez d'abord la boîte)" : !choisis.length ? "cochez au moins un groupe" : "";
+    return boite(
+      note("👥 Ajouter " + (prop.membre || "?") + " aux groupes : " + (prop.groupes || []).join(", ") + ". Vérifiez que ce sont les bons groupes.", "#1F4E8C", "#E8F0FB", "g-in"),
+      titreSection("📧 Groupes Microsoft 365"),
+      ...sec,
+      React.createElement('div', { style: { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", justifyContent: "flex-end", marginTop: 12, paddingTop: 10, borderTop: "1px solid #DCE6F4" } },
+        manque && React.createElement('span', { style: { fontSize: 11.5, color: "#8A6D1F" } }, "Pour valider : " + manque),
+        fiche && React.createElement('button', { onClick: () => refuserCreation(t), disabled: provBusy, style: { padding: "9px 16px", background: "white", border: "1px solid #E53E3E", color: "#C53030", borderRadius: 7, fontSize: 12.5, fontWeight: 700, cursor: provBusy ? "default" : "pointer" } }, "❌ Non"),
+        React.createElement('button', { onClick: () => validerGroupes(t, a, choisis), disabled: !!manque || provBusy || !a, style: { padding: "9px 18px", background: manque ? "#B8C4D6" : "#256029", border: "none", color: "white", borderRadius: 7, fontSize: 12.5, fontWeight: 700, cursor: manque || provBusy ? "default" : "pointer" } }, "✅ Oui, ajouter")
+      )
+    );
+  };
+
   // ❌ Non
   const refuserCreation = async (t) => {
     const motif = prompt((estTicketMdpWindows(t) ? "Refuser la réinitialisation du mot de passe." : "Refuser la création de compte.") + "\n\nMotif (envoyé au demandeur par Oscar ; laissez vide pour ne pas le prévenir) :", "");
@@ -3495,7 +3575,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
     const t = tickets.find(x => x.id === openTicketId);
     if (!t) return;
     provDernierRef.current = openTicketId;
-    if (estTicketArrivee(t)) { setAdForm(null); if (!estTicketMdpWindows(t) && !estTicketDepart(t)) chargerProvisioning(openTicketId); chargerFicheAd(openTicketId); }
+    if (estTicketArrivee(t)) { setAdForm(null); if (!estTicketMdpWindows(t) && !estTicketDepart(t) && !estTicketGroupes(t)) chargerProvisioning(openTicketId); chargerFicheAd(openTicketId); }
   }, [openTicketId, isAdmin, tickets.length]);
   // Pendant la lecture de l'AD ou la création : relecture toutes les 8 s (au plus 15 min)
   useEffect(() => {
@@ -3717,12 +3797,13 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
 
     // ---------- En-tête ----------
     const entete = React.createElement('div', { style: { display: "flex", alignItems: "center", gap: 8, marginBottom: 10 } },
-      React.createElement('span', { style: { fontSize: 13.5, fontWeight: 700, color: "#1F4E8C" } }, sa && sa.data && sa.data.type === "mdp" ? ((sa.data.fiche && sa.data.fiche.proposition && sa.data.fiche.proposition.faireMfa) ? "📱 Double authentification" : "🔑 Session Windows / Microsoft 365") : sa && sa.data && sa.data.type === "depart" ? "👋 Départ d'un collaborateur" : "👤 Création des accès"),
+      React.createElement('span', { style: { fontSize: 13.5, fontWeight: 700, color: "#1F4E8C" } }, sa && sa.data && sa.data.type === "mdp" ? ((sa.data.fiche && sa.data.fiche.proposition && sa.data.fiche.proposition.faireMfa) ? "📱 Double authentification" : "🔑 Session Windows / Microsoft 365") : sa && sa.data && sa.data.type === "depart" ? "👋 Départ d'un collaborateur" : sa && sa.data && sa.data.type === "groupes" ? "👥 Ajout à des groupes" : "👤 Création des accès"),
       React.createElement('span', { style: { fontSize: 11.5, color: "#5A6B85" } }, "préparée par Oscar"),
       React.createElement('button', { onClick: () => { setAdForm(null); chargerProvisioning(t.id); chargerFicheAd(t.id); }, disabled: provBusy, title: "Relire", style: { ...petitBtn, marginLeft: "auto" } }, "↻")
     );
     const boite = (...contenu) => React.createElement('div', { style: { background: "#F3F7FD", border: "1px solid #BFD5F2", borderRadius: 8, padding: "12px 14px", marginBottom: 12 } }, entete, ...contenu, modale);
 
+    if (fadData && fadData.type === "groupes" && !(fiche && fiche.decision)) return renderGroupes(t, { fadData, fiche, boite, note, champ, lbl, petitBtn, titreSection });
     if (estTicketDepart(t) && !(fadData && fadData.type === "depart")) return null; // suppression d'autres comptes (PMS, VPN…) : traitement habituel
     if (fadData && fadData.type === "depart" && !(fiche && fiche.decision)) return renderDepart(t, { fadData, fiche, boite, note, champ, lbl, petitBtn, titreSection });
     if (estTicketMdpWindows(t) && !(fadData && fadData.type === "mdp")) return null; // autre modification (Microsoft 365…) : traitement habituel
@@ -3737,7 +3818,7 @@ sb.from("profiles").select("role, hotel_id, permissions, full_name").eq("id", se
         lignes.push(note("✅ Validée par " + decide.par + " le " + new Date(decide.le).toLocaleString("fr-FR") + ".", "#256029", "#EAF6EC", "v"));
         if (decide.ad && decide.mode === "mdp") lignes.push(note(ad && ad.recu ? (ad.ok ? "✓ " + (decide.compte.mdp === false ? "" : "Mot de passe Windows de " + decide.compte.sam + " réinitialisé") + (decide.compte.nouveauNom ? (decide.compte.mdp === false ? "" : " · ") + "nom affiché « " + decide.compte.nouveauNom + " »" : "") + ((ad.etapes || []).filter(e => !e.ok).map(e => " — " + e.etape).join("")) : "✗ Réinitialisation : " + (ad.erreur || "échec")) : "⏳ Réinitialisation en cours sur " + ((ad && ad.serveur) || "le contrôleur de domaine") + "…", ad && ad.recu && !ad.ok ? "#C53030" : "#256029", ad && ad.recu && !ad.ok ? "#FDECEC" : "#EAF6EC", "a"));
         else if (decide.ad) lignes.push(note(ad && ad.recu ? (ad.ok ? "✓ Compte Windows " + decide.compte.sam + (decide.mode === "reprise" ? " repris (ex " + decide.compte.cibleSam + ")" : " créé") + (ad.dn ? " (" + ad.dn + ")" : "") + ((ad.groupes || []).some(g => !g.ok) ? " — groupes non ajoutés : " + ad.groupes.filter(g => !g.ok).map(g => g.sam + " (" + g.erreur + ")").join(", ") : "") : "✗ Compte Windows : " + (ad.erreur || "échec")) : "⏳ Compte Windows " + decide.compte.sam + " en cours de création sur " + ((ad && ad.serveur) || "le DC") + "…", ad && ad.recu ? (ad.ok ? "#256029" : "#C53030") : "#8A6D1F", "white", "a"));
-        if (decide.mail) lignes.push(note(m && m.statut ? (m.statut === "echec" ? "✗ " + (decide.mode === "reprise" ? "Microsoft 365" : "Boîte mail") + " : " + (m.erreur || "échec") : "✓ " + (decide.mode === "reprise" ? "Compte Microsoft 365 repris : " : decide.mode === "mdp" && decide.compte && decide.compte.mfa ? "Téléphone MFA changé pour " : decide.mode === "mdp" ? "Mot de passe de la boîte " : decide.mode === "depart" ? "Départ traité pour " : "Boîte mail ") + m.upn + (decide.mode === "mdp" && !(decide.compte && decide.compte.mfa) ? " changé" : "") + " (" + m.statut + ")") : "⏳ Microsoft 365 en attente…", m && m.statut === "echec" ? "#C53030" : "#256029", "white", "m"));
+        if (decide.mail) lignes.push(note(m && m.statut ? (m.statut === "echec" ? "✗ " + (decide.mode === "reprise" ? "Microsoft 365" : "Boîte mail") + " : " + (m.erreur || "échec") : "✓ " + (decide.mode === "reprise" ? "Compte Microsoft 365 repris : " : decide.mode === "mdp" && decide.compte && decide.compte.mfa ? "Téléphone MFA changé pour " : decide.mode === "mdp" ? "Mot de passe de la boîte " : decide.mode === "groupes" ? "Ajout aux groupes fait pour " : decide.mode === "depart" ? "Départ traité pour " : "Boîte mail ") + m.upn + (decide.mode === "mdp" && !(decide.compte && decide.compte.mfa) ? " changé" : "") + " (" + m.statut + ")") : "⏳ Microsoft 365 en attente…", m && m.statut === "echec" ? "#C53030" : "#256029", "white", "m"));
         if (decide.mode === "reprise" && m && Array.isArray(m.etapes)) m.etapes.filter(e => !e.ok).forEach((e, i) => lignes.push(note("✗ " + e.etape + (e.detail ? " — " + e.detail : ""), "#C53030", "white", "me" + i)));
         lignes.push(note(fiche.client_prevenu ? "✉️ Oscar a répondu au demandeur." : "Oscar répondra au demandeur quand tout sera revenu.", "#5A6B85", "#EEF2F8", "c"));
       }

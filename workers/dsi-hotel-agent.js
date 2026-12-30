@@ -2265,7 +2265,9 @@ function estMdpWindows(t) {
 function estDepart(t) {
   const f = provFormulaire(t);
   if (!(f.template === "suppression" || /\[Demande interne\] Suppression de compte/i.test(String(t.subject || "")))) return false;
-  return /messagerie|mail|microsoft|365|office|outlook|teams|licen/i.test(String(f.comptes || "") + " " + String(f.donnees || "")) && !!String(f.nom || "").trim();
+  // Boîte Microsoft 365 citée par son nom (messagerie, Office…) ou directement par son adresse (« a.poupeney@metropole.ch »)
+  const txt = String(f.comptes || "") + " " + String(f.donnees || "");
+  return (/messagerie|mail|microsoft|365|office|outlook|teams|licen/i.test(txt) || /[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(txt)) && !!String(f.nom || "").trim();
 }
 const estCircuitProv = (t) => estArriveeNouveau(t) || estReprise(t) || estCreationMail(t) || estMdpWindows(t) || estDepart(t) || estGroupes(t);
 

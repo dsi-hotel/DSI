@@ -314,7 +314,8 @@ function Page_client_admin(ctx) {
 function ComptesSuperviseurs({ hotel }) {
   const e = React.createElement;
   const [comptes, setComptes] = React.useState(null);
-  const [form, setForm] = React.useState({ fullName: "", email: "", pw: "" });
+  const [form, setForm] = React.useState({ fullName: "", email: "", pw: "", aChanger: true, duree: "90" });
+  const [politiques, setPolitiques] = React.useState({}); // user_id -> { a_changer, duree_jours, expire_le }
   const [ouvert, setOuvert] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [msg, setMsg] = React.useState("");
@@ -332,7 +333,15 @@ function ComptesSuperviseurs({ hotel }) {
     return j;
   };
   const charger = async () => {
-    try { const j = await appeler({ action: "list" }); setComptes(j.comptes || []); }
+    try {
+      const j = await appeler({ action: "list" }); const liste = j.comptes || [];
+      setComptes(liste);
+      const ids = liste.map(c => c.id).filter(Boolean);
+      if (ids.length) {
+        const { data } = await sb.from("mdp_politique").select("user_id, a_changer, duree_jours, expire_le").in("user_id", ids);
+        const m = {}; (data || []).forEach(x => { m[x.user_id] = x; }); setPolitiques(m);
+      } else setPolitiques({});
+    }
     catch (err) { setComptes([]); setMsg("Erreur : " + err.message); }
   };
   React.useEffect(() => { setComptes(null); setMsg(""); charger(); }, [hotel.id]);
@@ -342,9 +351,14 @@ function ComptesSuperviseurs({ hotel }) {
     if (!form.fullName.trim() || !form.email.trim() || !form.pw) { setMsg("Nom, email et mot de passe sont obligatoires."); return; }
     setBusy(true);
     try {
-      await appeler({ action: "add", fullName: form.fullName.trim(), email: form.email.trim(), password: form.pw });
-      setMsg("✓ Compte créé pour " + form.fullName.trim() + ". À sa première connexion, il ou elle scannera son propre QR code.");
-      setForm({ fullName: "", email: "", pw: "" }); setOuvert(false);
+      const j = await appeler({ action: "add", fullName: form.fullName.trim(), email: form.email.trim(), password: form.pw });
+      let complement = "";
+      if (j && j.id) {
+        const { error: pe } = await sb.rpc("mdp_definir", { p_user: j.id, p_a_changer: !!form.aChanger, p_duree: form.duree === "libre" ? null : Number(form.duree) });
+        if (pe) complement = " ⚠ Politique de mot de passe non enregistrée : " + pe.message;
+      }
+      setMsg("✓ Compte créé pour " + form.fullName.trim() + ". À sa première connexion, il ou elle scannera son propre QR code" + (form.aChanger ? " et choisira son mot de passe" : "") + "." + complement);
+      setForm({ fullName: "", email: "", pw: "", aChanger: true, duree: "90" }); setOuvert(false);
       await charger();
     } catch (err) { setMsg(err.message); }
     finally { setBusy(false); }
@@ -393,6 +407,22 @@ function ComptesSuperviseurs({ hotel }) {
   const champ = (k, ph, type) => e('input', { type: type || "text", value: form[k], placeholder: ph, onChange: ev => setForm({ ...form, [k]: ev.target.value }), style: { width: "100%", padding: "7px 9px", border: "1px solid #DDD", borderRadius: 6, fontSize: 12, boxSizing: "border-box", marginBottom: 6 } });
   const petitBtn = (label, onClick, rouge) => e('button', { onClick, disabled: busy, style: { background: "none", border: "1px solid " + (rouge ? "#E8B4B4" : "#DDD"), color: rouge ? "#C53030" : "#555", borderRadius: 6, fontSize: 10.5, cursor: "pointer", padding: "3px 8px", whiteSpace: "nowrap" } }, label);
   const date = (d) => d ? new Date(d).toLocaleDateString("fr-FR") : "jamais";
+  const DUREES = [["1", "1 jour"], ["30", "30 jours"], ["60", "60 jours"], ["90", "90 jours"], ["libre", "Libre (n'expire pas)"]];
+  const selectDuree = (val, onChange, petit) => e('select', { value: val, onChange: ev => onChange(ev.target.value), disabled: busy, title: "Validité du mot de passe",
+    style: { padding: petit ? "3px 5px" : "7px 9px", border: "1px solid #DDD", borderRadius: 6, fontSize: petit ? 10.5 : 12, background: "white", fontFamily: "inherit", color: "#333" } },
+    DUREES.map(([v, l]) => e('option', { key: v, value: v }, (petit ? "MDP : " : "") + l)));
+  const changerPolitique = async (c, aChanger, duree) => {
+    setBusy(true); setMsg("");
+    try {
+      const { error: pe } = await sb.rpc("mdp_definir", { p_user: c.id, p_a_changer: aChanger, p_duree: duree === "libre" ? null : Number(duree) });
+      if (pe) throw new Error(pe.message);
+      setMsg("✓ " + (aChanger ? "Changement de mot de passe demandé à la prochaine connexion de " : "Validité du mot de passe mise à jour pour ") + (c.full_name || c.email) + ".");
+      await charger();
+    } catch (err) { setMsg("Erreur : " + err.message); }
+    finally { setBusy(false); }
+  };
+  const infoMdp = (pol) => !pol ? "mot de passe : pas de règle" :
+    (pol.a_changer ? "⚠ doit choisir son mot de passe" : pol.expire_le ? "mot de passe valable jusqu'au " + date(pol.expire_le) : "mot de passe sans expiration");
 
   return e('div', { style: { borderTop: "1px solid #EEE", marginTop: 14, paddingTop: 12 } },
     e('div', { style: { fontWeight: 600, fontSize: 13, color: "#1a1a3e", marginBottom: 2 } }, "Superviseurs nominatifs"),
@@ -404,8 +434,11 @@ function ComptesSuperviseurs({ hotel }) {
             e('div', { style: { fontSize: 12, fontWeight: 500, color: "#1a1a3e", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } },
               (c.full_name || c.email) + (c.principal ? " — compte principal" : "") + (c.groupe ? " — groupe" : "")),
             e('div', { style: { fontSize: 10.5, color: "#888", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } },
-              (c.full_name ? c.email + " · " : "") + (c.telephones ? c.telephones + " téléphone" + (c.telephones > 1 ? "s" : "") : "téléphone pas encore enregistré") + " · dernière connexion : " + date(c.derniere_connexion))
+              (c.full_name ? c.email + " · " : "") + (c.telephones ? c.telephones + " téléphone" + (c.telephones > 1 ? "s" : "") : "téléphone pas encore enregistré") + " · dernière connexion : " + date(c.derniere_connexion)),
+            e('div', { style: { fontSize: 10.5, color: politiques[c.id] && politiques[c.id].a_changer ? "#B7791F" : "#888", marginTop: 1 } }, infoMdp(politiques[c.id]))
           ),
+          selectDuree(politiques[c.id] ? (politiques[c.id].duree_jours ? String(politiques[c.id].duree_jours) : "libre") : "libre", v => changerPolitique(c, null, v), true),
+          petitBtn("Changer MDP", () => { if (confirm("Obliger " + (c.full_name || c.email) + " à choisir un nouveau mot de passe à sa prochaine connexion ?")) changerPolitique(c, true, politiques[c.id] && politiques[c.id].duree_jours ? String(politiques[c.id].duree_jours) : "libre"); }),
           c.email && petitBtn("📧 Lien MFA", () => envoyerLienMfa(c)),
           c.telephones > 0 && petitBtn("Réinit. MFA", () => resetMfa(c)),
           !c.principal && !c.groupe && petitBtn("Supprimer", () => retirer(c), true)
@@ -415,6 +448,11 @@ function ComptesSuperviseurs({ hotel }) {
           champ("fullName", "Prénom Nom (ex. Daphné Martin)"),
           champ("email", "Email de connexion (ex. daphne.martin@hotel.com)"),
           champ("pw", "Mot de passe initial (10 car., Maj, min, chiffre, spécial)"),
+          e('label', { style: { display: "flex", alignItems: "center", gap: 7, fontSize: 12, color: "#333", margin: "2px 0 8px", cursor: "pointer" } },
+            e('input', { type: "checkbox", checked: !!form.aChanger, onChange: ev => setForm({ ...form, aChanger: ev.target.checked }) }),
+            "La personne choisit son propre mot de passe à la 1re connexion"),
+          e('div', { style: { display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "#333", marginBottom: 8, flexWrap: "wrap" } },
+            "Validité du mot de passe :", selectDuree(form.duree, v => setForm({ ...form, duree: v }))),
           e('div', { style: { display: "flex", gap: 6, justifyContent: "flex-end" } },
             e('button', { onClick: () => { setOuvert(false); setMsg(""); }, disabled: busy, style: { background: "none", border: "1px solid #DDD", color: "#555", borderRadius: 6, fontSize: 11.5, cursor: "pointer", padding: "5px 11px" } }, "Annuler"),
             e('button', { onClick: ajouter, disabled: busy, style: { background: G, border: "none", color: "#111", borderRadius: 6, fontSize: 11.5, fontWeight: 600, cursor: "pointer", padding: "5px 11px", opacity: busy ? 0.6 : 1 } }, busy ? "…" : "Créer le compte")

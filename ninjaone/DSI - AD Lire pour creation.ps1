@@ -135,6 +135,21 @@ try {
       if ("$($p.cible.prenom)".Trim()) { $f2 += " -and GivenName -eq '$(Q "$($p.cible.prenom)".Trim())'" }
       $trouves += @(Get-ADUser -Filter $f2 -Properties DisplayName, mail, proxyAddresses, memberOf, adminCount, 'mS-DS-ConsistencyGuid', lastLogonTimestamp | Select-Object -First 5)
     }
+    # Rien trouvé à l'identique : recherche souple (accents, majuscules, ordre prénom / nom, nom affiché)
+    if (-not ($trouves | Where-Object { $_ })) {
+      function SansAccent([string]$x) { (($x.Normalize([Text.NormalizationForm]::FormD).ToCharArray() | Where-Object { [Globalization.CharUnicodeInfo]::GetUnicodeCategory($_) -ne 'NonSpacingMark' }) -join '').ToLowerInvariant() }
+      $motsC = @((SansAccent ("$($p.cible.prenom) $($p.cible.nom) $($p.cible.libelle)")) -split '[^a-z0-9]+' | Where-Object { $_.Length -ge 3 -and $_ -notin @('session','compte','stagiaire','poste','pour','les','des') } | Select-Object -Unique)
+      foreach ($m in $motsC) {
+        $res = @(Get-ADUser -LDAPFilter "(anr=$($m -replace '[()*\\]', ''))" -Properties DisplayName, mail, proxyAddresses, memberOf, adminCount, 'mS-DS-ConsistencyGuid', lastLogonTimestamp -ResultSetSize 50 -ErrorAction SilentlyContinue)
+        foreach ($u in $res) {
+          $txt = SansAccent ("$($u.GivenName) $($u.Surname) $($u.DisplayName) $($u.SamAccountName) $($u.UserPrincipalName)")
+          $ok = @($motsC | Where-Object { $txt -like "*$_*" }).Count
+          if ($ok -ge [Math]::Min(2, $motsC.Count)) { $trouves += $u }
+        }
+        if (($trouves | Where-Object { $_ }).Count) { break }
+      }
+      $trouves = @($trouves | Where-Object { $_ } | Select-Object -First 5)
+    }
     foreach ($u in $trouves) {
       if (-not $u -or $vusC[$u.SamAccountName]) { continue }
       $vusC[$u.SamAccountName] = 1

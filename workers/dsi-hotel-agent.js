@@ -2247,7 +2247,9 @@ function provIdentiteMdp(f) {
   const brut = String(f.compte || "").trim();
   const mail = /^[^@\s\\]+@[^@\s]+\.[a-z]{2,}$/i.test(brut) ? brut.toLowerCase() : "";
   const samB = mail ? "" : brut.replace(/^.*\\/, "").replace(/@.*$/, "").trim();
-  const n = provDecouperNom(f.nom, mail ? provLocal(mail.split("@")[0]) : provLocal(samB));
+  // Nom nettoyé : sans les précisions entre parenthèses (« Leïna BIKOU (session stagiaire RH) »)
+  const nomPropre = String(f.nom || "").replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
+  const n = provDecouperNom(nomPropre || f.nom, mail ? provLocal(mail.split("@")[0]) : provLocal(samB));
   return { mode: "mdp", prenom: n.prenom, nom: n.nom, nomAffiche: String(f.nom || "").trim().slice(0, 120) || [n.prenom, n.nom].filter(Boolean).join(" "),
     candidats: [], services: [], compteDemande: brut.slice(0, 120),
     faireMdp: f.template !== "mfa" && (Array.isArray(f.actions) ? f.actions : []).some(a => /mot de passe du compte windows/i.test(String(a))),

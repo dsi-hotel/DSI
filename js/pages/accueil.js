@@ -228,17 +228,8 @@ function Page_accueil(ctx) {
               React.createElement('button', { onClick: () => goTo("knowledge"), style: { marginTop: 12, padding: "8px 14px", background: "white", border: "1px solid " + G, color: G2, borderRadius: 7, fontSize: 12.5, fontWeight: 600, cursor: "pointer" } }, "Parcourir →")
             ))
           )
-        ),
-        // Raccourcis
-        React.createElement('div', { style: { fontSize: 12, fontWeight: 700, color: "#999", textTransform: "uppercase", letterSpacing: "0.04em", marginBottom: 10 } }, "Accès rapide"),
-        React.createElement('div', { style: { display: "flex", gap: 12, flexWrap: "wrap" } },
-          raccourci("📖", "Procédures", "knowledge"),
-          raccourci("🗂️", "Mon infrastructure", "mon-installation"),
-          raccourci("📧", "Nous décrire votre problème", "contact"),
-          raccourci("📋", "Créations / Modifications de comptes", "templates"),
-          ...(isSupervisor ? [raccourci("🎫", "Mes demandes", "tickets-client")] : []),
-          ...(isSupervisor ? [raccourci("🔧", "Rapports d'intervention", "rapport-intervention")] : [])
         )
+        // « Accès rapide » retiré côté client (déc. 2026) : les mêmes entrées sont dans le menu du haut
       );
     }
   return content;

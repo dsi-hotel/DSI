@@ -9221,6 +9221,7 @@ const nav = isAdmin
         } else items.unshift({ p: "accueil", icon: "🏠", label: "Tableau de bord" });
         // Modèles de demande (demandes internes) — groupe Organisation (Support = Tickets seul, déc. 2026)
         items.push({ p: "templates", icon: "📋", label: "Créations / Modifications", grp: "org" });
+        items.push({ p: "confidentialite", icon: "🔒", label: "Confidentialité", grp: "org" });
         // Journal RGPD : visible aussi pour un admin autorisé non super-admin (ex. jeremie.beal)
         if (peutJournalRgpd && !isSuperAdmin) items.push({ p: "journal-rgpd", icon: "📋", label: "Journal RGPD", grp: "adm" });
         // Groupe Administration (super-admin uniquement), en fin de menu
@@ -9244,6 +9245,7 @@ const nav = isAdmin
         ...(isSupervisor ? [{ p: "tickets-client", icon: "🎫", label: "Mes demandes", grp: "assist" }] : []),
         { p: "templates", icon: "📋", label: "Créations / Modifications de comptes", grp: "assist" },
         { p: "knowledge", icon: "📖", label: "Procédures", grp: "assist" },
+        { p: "confidentialite", icon: "🔒", label: "Confidentialité", grp: "assist" },
         { p: "mon-installation", icon: "🗂️", label: "Mon infrastructure", grp: "hotel" },
         ...(isSupervisor ? [{ p: "historique-comptes", icon: "🗃️", label: "Historique des comptes", grp: "hotel" }] : []),
         ...(isSupervisor ? [{ p: "securite", icon: "🔐", label: "Mes téléphones (MFA)", grp: "hotel" }] : []),
@@ -9308,6 +9310,7 @@ const nav = isAdmin
 
   // ---------- SUPER-ADMIN : JOURNAL RGPD (audit_log) ----------
   if (page === "journal-rgpd" && peutJournalRgpd) content = Page_journal_rgpd({ content, hotels, isMobile });
+  if (page === "confidentialite") content = Page_confidentialite({ isMobile });
 
   // ---------- SUPER-ADMIN : SÉCURITÉ (appareils MFA) ----------
   if (page === "securite" && (isAdmin || isSupervisor)) content = Page_securite({
@@ -9748,7 +9751,7 @@ const nav = isAdmin
   const nbAlertesDefenderMenu = isAdmin ? tickets.filter(t => estAlerteMicrosoft(t) && t.status !== "closed").length : 0;
   const nbAlertesSophosMenu = isAdmin ? tickets.filter(t => estAlerteSophos(t) && t.status !== "closed").length : 0;
   const nbAlertesBackupMenu = isAdmin ? tickets.filter(t => estAlerteBackup(t) && t.status !== "closed").length : 0;
-  const pageTitle = isAdmin ? (page === "accueil" ? "Tableau de bord" : page === "aide-interne" ? "Base de connaissances interne" : page === "suppr-ticket" ? "Suppression de ticket" : page === "admins" ? "Administrateurs" : page === "login-logs" ? "Journal des connexions" : page === "journal-rgpd" ? "Journal RGPD" : page === "securite" ? "Double authentification — Appareils" : page === "client-admin" ? "Établissements" : page === "proc-admin" ? "Procédures clients" : page === "docs-techniques" ? "Infrastructure" : page === "tickets-admin" ? "Tickets" : page === "rapport-jour" ? "Rapport du jour — tickets ouverts" : page === "rapport-tickets" ? "Suivi des tickets" : page === "projets" ? "Projets" : page === "rapports" ? "Rapports d'intervention" : page === "ninjaone" ? "Rapports de sécurité" : page === "reponses-types" ? "Réponses types" : page === "backups" ? "Sauvegardes" : page === "completude" ? "Tableau de bord hôtels — complétude et conformité" : (page === "sophos" || page === "m365" || page === "veille") ? "Veille et sécurité" : page === "licences-m365" ? "Licences Microsoft 365" : page === "audit-securite" ? "Audit sécurité — lecture seule" : page === "checklist" ? "Check-list sécurité serveurs" : page === "inventaire" ? "Inventaire serveurs — versions, Care Pack, antivirus" : page === "planning" ? "Planning équipe" : page === "historique-comptes" ? "Historique des comptes" : page === "templates" ? "Créations / Modifications" : page === "capex" ? "CAPEX — Plan d'investissement" : "Procédures clients") : (page === "accueil" ? "Accueil" : page === "historique-comptes" ? "Historique des comptes" : page === "knowledge" ? "Procédures" : page === "mon-installation" ? "Mon infrastructure" : page === "contact" ? "Nous décrire votre problème" : page === "templates" ? "Créations / Modifications de comptes" : page === "tickets-client" ? "Mes demandes" : page === "rapport-securite" ? "Rapports de sécurité" : page === "rapport-intervention" ? "Rapports d'intervention" : page === "licences-m365" ? "Licences Microsoft 365" : page === "rapport-tickets" ? "Suivi des tickets" : page === "securite" ? "Mes téléphones (MFA)" : page === "capex" ? "CAPEX — Plan d'investissement" : page === "sauvegardes-client" ? "Sauvegardes" : page === "audit-securite" ? "Audit sécurité — lecture seule" : "Procédure");
+  const pageTitle = isAdmin ? (page === "accueil" ? "Tableau de bord" : page === "aide-interne" ? "Base de connaissances interne" : page === "suppr-ticket" ? "Suppression de ticket" : page === "admins" ? "Administrateurs" : page === "login-logs" ? "Journal des connexions" : page === "journal-rgpd" ? "Journal RGPD" : page === "confidentialite" ? "Confidentialité" : page === "securite" ? "Double authentification — Appareils" : page === "client-admin" ? "Établissements" : page === "proc-admin" ? "Procédures clients" : page === "docs-techniques" ? "Infrastructure" : page === "tickets-admin" ? "Tickets" : page === "rapport-jour" ? "Rapport du jour — tickets ouverts" : page === "rapport-tickets" ? "Suivi des tickets" : page === "projets" ? "Projets" : page === "rapports" ? "Rapports d'intervention" : page === "ninjaone" ? "Rapports de sécurité" : page === "reponses-types" ? "Réponses types" : page === "backups" ? "Sauvegardes" : page === "completude" ? "Tableau de bord hôtels — complétude et conformité" : (page === "sophos" || page === "m365" || page === "veille") ? "Veille et sécurité" : page === "licences-m365" ? "Licences Microsoft 365" : page === "audit-securite" ? "Audit sécurité — lecture seule" : page === "checklist" ? "Check-list sécurité serveurs" : page === "inventaire" ? "Inventaire serveurs — versions, Care Pack, antivirus" : page === "planning" ? "Planning équipe" : page === "historique-comptes" ? "Historique des comptes" : page === "templates" ? "Créations / Modifications" : page === "capex" ? "CAPEX — Plan d'investissement" : "Procédures clients") : (page === "accueil" ? "Accueil" : page === "historique-comptes" ? "Historique des comptes" : page === "knowledge" ? "Procédures" : page === "mon-installation" ? "Mon infrastructure" : page === "contact" ? "Nous décrire votre problème" : page === "confidentialite" ? "Confidentialité" : page === "templates" ? "Créations / Modifications de comptes" : page === "tickets-client" ? "Mes demandes" : page === "rapport-securite" ? "Rapports de sécurité" : page === "rapport-intervention" ? "Rapports d'intervention" : page === "licences-m365" ? "Licences Microsoft 365" : page === "rapport-tickets" ? "Suivi des tickets" : page === "securite" ? "Mes téléphones (MFA)" : page === "capex" ? "CAPEX — Plan d'investissement" : page === "sauvegardes-client" ? "Sauvegardes" : page === "audit-securite" ? "Audit sécurité — lecture seule" : "Procédure");
 
   // Styles de la barre latérale : escamotable sur mobile, fixe au défilement sur desktop
   const sidebarStyle = isMobile
@@ -9858,7 +9861,7 @@ const nav = isAdmin
     rapports: "M15 4a5 5 0 0 0-5 6L3 17l4 4 7-7a5 5 0 0 0 6-5l-3 2-3-1-1-3z", capex: "M18 6a7 7 0 1 0 0 12M4 10h9M4 14h9",
     ninjaone: "M3 4h18v12H3zM8 20h8M12 16v4", admins: "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-1a6 6 0 0 1 12 0v1M16 3a4 4 0 0 1 0 8M22 21v-1a6 6 0 0 0-4-5.6",
     "journal-rgpd": "M4 5h16M4 10h16M4 15h10", "login-logs": "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2", securite: "M7 2h10v20H7zM11 18h2", "suppr-ticket": "M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14",
-    contact: "M3 5h18v14H3zM3 6l9 7 9-7", "tickets-client": "M3 5h18v4a3 3 0 0 0 0 6v4H3v-4a3 3 0 0 0 0-6zM14 5v14",
+    confidentialite: "M6 11V8a6 6 0 0112 0v3M5 11h14v10H5z", contact: "M3 5h18v14H3zM3 6l9 7 9-7", "tickets-client": "M3 5h18v4a3 3 0 0 0 0 6v4H3v-4a3 3 0 0 0 0-6zM14 5v14",
     knowledge: "M2 5h7a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H2zM22 5h-7a3 3 0 0 0-3 3v12a2 2 0 0 1 2-2h7z", "mon-installation": "M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01",
     "sauvegardes-client": "M5 3h11l3 3v15H5zM8 3v5h7V3M8 14h8v7H8z", "audit-securite": "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-5-5",
     "rapport-securite": "M3 4h18v12H3zM8 20h8M12 16v4", "rapport-intervention": "M15 4a5 5 0 0 0-5 6L3 17l4 4 7-7a5 5 0 0 0 6-5l-3 2-3-1-1-3z",
@@ -9874,7 +9877,7 @@ const nav = isAdmin
     checklist: "Contrôles de sécurité des serveurs", inventaire: "Versions, Care Pack, antivirus", "rapport-jour": "Tickets ouverts du jour", "rapport-tickets": "Statistiques et délais",
     rapports: "Comptes rendus d'intervention", capex: "Plan d'investissement", ninjaone: "Rapports de sécurité des postes", admins: "Comptes et droits des administrateurs",
     "journal-rgpd": "Acc\u00e8s aux donn\u00e9es personnelles", "login-logs": "Historique des connexions", securite: "Appareils de double authentification", "suppr-ticket": "Supprimer définitivement un ticket",
-    contact: "Panne, bug, question : expliquez-nous ce qui ne va pas", "tickets-client": "Suivre vos demandes", knowledge: "Guides et procédures", "mon-installation": "Équipements et réseau de l'hôtel",
+    confidentialite: "Comment nous traitons vos données personnelles", contact: "Panne, bug, question : expliquez-nous ce qui ne va pas", "tickets-client": "Suivre vos demandes", knowledge: "Guides et procédures", "mon-installation": "Équipements et réseau de l'hôtel",
     "rapport-securite": "État de sécurité de vos postes", "rapport-intervention": "Comptes rendus de nos interventions",
     "sauvegardes-client": "État de vos sauvegardes", "audit-securite": "Comptes, droits et connexions (lecture seule)"
   };

@@ -1058,6 +1058,8 @@ function App() {
   };
   const mfaRequired = isAdmin || isSupervisor; // MFA obligatoire pour admins et superviseurs
  const isSuperAdmin = isAdmin && ["support@dsihotel.com", "pascal.sanglier@dsihotel.fr"].includes((profile?.email || "").toLowerCase());
+ // Accès au Journal RGPD (audit_log) : liste d'adresses alignée sur la RLS Supabase de la table.
+ const peutJournalRgpd = isAdmin && ["support@dsihotel.com", "pascal.sanglier@dsihotel.fr", "jeremie.beal@dsihotel.fr"].includes((profile?.email || "").toLowerCase());
   // Le super-admin a tout ; les autres admins ont leur liste de permissions
   const hasPerm = (perm) => isSuperAdmin || (profile?.permissions || []).includes(perm);
   // Tableau de bord hôtels : page d'accueil « Tableau de bord » de tous les administrateurs
@@ -1102,7 +1104,7 @@ function App() {
     const allowedPages = ADMIN_SECTIONS.filter(sectionVisible).map(s => s.page);
     if (isSuperAdmin) allowedPages.push("admins");
     if (isSuperAdmin) allowedPages.push("login-logs");
-    if (isSuperAdmin) allowedPages.push("journal-rgpd");
+    if (peutJournalRgpd) allowedPages.push("journal-rgpd");
     allowedPages.push("securite");
     if (isSuperAdmin) allowedPages.push("suppr-ticket");
     const adminPages = [...ADMIN_SECTIONS.map(s => s.page), "admins", "login-logs", "journal-rgpd", "securite", "suppr-ticket"];
@@ -9219,6 +9221,8 @@ const nav = isAdmin
         } else items.unshift({ p: "accueil", icon: "🏠", label: "Tableau de bord" });
         // Modèles de demande (demandes internes) — groupe Organisation (Support = Tickets seul, déc. 2026)
         items.push({ p: "templates", icon: "📋", label: "Créations / Modifications", grp: "org" });
+        // Journal RGPD : visible aussi pour un admin autorisé non super-admin (ex. jeremie.beal)
+        if (peutJournalRgpd && !isSuperAdmin) items.push({ p: "journal-rgpd", icon: "📋", label: "Journal RGPD", grp: "adm" });
         // Groupe Administration (super-admin uniquement), en fin de menu
         if (isSuperAdmin) {
           items.push(
@@ -9303,7 +9307,7 @@ const nav = isAdmin
   });
 
   // ---------- SUPER-ADMIN : JOURNAL RGPD (audit_log) ----------
-  if (page === "journal-rgpd" && isSuperAdmin) content = Page_journal_rgpd({ content, hotels, isMobile });
+  if (page === "journal-rgpd" && peutJournalRgpd) content = Page_journal_rgpd({ content, hotels, isMobile });
 
   // ---------- SUPER-ADMIN : SÉCURITÉ (appareils MFA) ----------
   if (page === "securite" && (isAdmin || isSupervisor)) content = Page_securite({
